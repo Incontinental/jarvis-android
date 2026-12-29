@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS — دستیار صوتی هوشمند اندروید</title>
+<meta name="description" content="JARVIS دستیار صوتی فارسی‌زبان برای اندروید: با گفتن «جارویس» بیدار می‌شود، چراغ قوه و وای‌فای و بلوتوث را کنترل می‌کند، گوشی را قفل می‌کند، برنامه باز می‌کند و جواب را با صدای فارسی می‌خواند.">
+<meta name="theme-color" content="#04060E">
+<meta property="og:type" content="website">
+<meta property="og:title" content="JARVIS — دستیار صوتی هوشمند اندروید">
+<meta property="og:description" content="بگو «جارویس»، گوشیت گوش می‌ده. کنترل گوشی با صدا، فارسی و روی خود گوشی.">
+<meta property="og:url" content="https://incontinental.github.io/jarvis-android/">
+<link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+
+<!-- ======================= SVG icon sprite ======================= -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></symbol>
+  <symbol id="i-flash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5h6V5l-1 2v3h-4V7L9 5V2.5z"/><path d="M10 10h4v10a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10z"/><path d="M9.5 5.5h5"/><path d="M12 13.2v2.2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/><path d="M12 15v2"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M8.7 15.8a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-wifi-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M8.7 15.8a5 5 0 0 1 6.6 0"/><path d="M5.5 12.5a10 10 0 0 1 4.2-2.3"/><path d="M2.5 9a15 15 0 0 1 5-3.2"/><path d="M12.4 5.5A15 15 0 0 1 21.5 9"/><circle cx="12" cy="19" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></symbol>
+  <symbol id="i-hotspot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18.5" r="1.6" fill="currentColor"/><path d="M8.6 15a5 5 0 0 1 6.8 0"/><path d="M5.6 12a9.3 9.3 0 0 1 12.8 0"/><path d="M2.8 9a13.4 13.4 0 0 1 18.4 0"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></symbol>
+  <symbol id="i-data" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 20v-7"/><path d="M9.5 20V9"/><path d="M14.5 20V5"/><path d="M19.5 20v-9"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h4l5 4V5.5l-5 4H4z"/><path d="M16 9.2a4 4 0 0 1 0 5.6"/><path d="M18.6 6.6a8 8 0 0 1 0 10.8"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-4.3-4.3"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.5"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5.5 9.8V20h13V9.8"/><path d="M10 20v-5.5h4V20"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/><path d="M4 12h11"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5a6 6 0 0 1 12 0c0 5.5 2.3 7.2 2.3 7.2H3.7S6 15 6 9.5z"/><path d="M10 20a2.1 2.1 0 0 0 4 0"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h7M15 6h5M4 12h2M10 12h10M4 18h10M18 18h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7.5" width="17" height="9" rx="2.5"/><path d="M21.5 10.5v3"/><rect x="5.3" y="10.2" width="8.5" height="3.6" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.2 9.3a3 3 0 0 1 5.6 1.1c0 2-2.8 2.3-2.8 4"/><circle cx="12" cy="17.3" r=".7" fill="currentColor"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4"/><path d="M10.6 12.6L20 3.5"/><path d="M16 7.5l3 3"/><path d="M13.5 10l2 2"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11.5"/><path d="M7 10.5l5 5 5-5"/><path d="M4.5 20h15"/></symbol>
+  <symbol id="i-github" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M7 9.5l3 2.5-3 2.5"/><path d="M12.5 15H17"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8l-4 4 4 4"/><path d="M16 8l4 4-4 4"/><path d="M13.5 5l-3 14"/></symbol>
+  <symbol id="i-alarm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5"/><path d="M5 3.5L2.5 6"/><path d="M19 3.5L21.5 6"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5l2.5 1.5"/><path d="M9.5 2.5h5"/><path d="M12 2.5v3.5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></symbol>
+</svg>
+
+<div class="bg" aria-hidden="true"></div>
+<div class="blob b1" aria-hidden="true"></div>
+<div class="blob b2" aria-hidden="true"></div>
+<div class="blob b3" aria-hidden="true"></div>
+
+<!-- ======================= nav ======================= -->
+<header class="nav" id="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="#top" aria-label="JARVIS">
+      <span class="brand-mark"><svg><use href="#i-spark"/></svg></span>
+      <span>JARVIS<small>دستیار صوتی اندروید</small></span>
+    </a>
+    <nav class="nav-links" id="navLinks" aria-label="منو">
+      <a href="#features">امکانات</a>
+      <a href="#commands">دستورها</a>
+      <a href="#keywords">کلمه کلیدی</a>
+      <a href="#setup">راه‌اندازی</a>
+      <a href="#faq">محدودیت‌ها و پرسش‌ها</a>
+      <a href="#download">دانلود</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="icon-btn" href="https://github.com/Incontinental/jarvis-android" target="_blank" rel="noopener" aria-label="گیت‌هاب"><svg><use href="#i-github"/></svg></a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/Incontinental/jarvis-android/releases/latest"><svg><use href="#i-download"/></svg>دانلود APK</a>
+      <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="منو" aria-expanded="false" aria-controls="navLinks"><svg><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+<!-- ======================= hero ======================= -->
+<section class="hero">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <span class="pill"><span class="dot"></span> نسخه ۱.۰.۰ منتشر شد • اندروید ۸ به بالا</span>
+      <h1>بگو <span class="grad-text">«جارویس»</span>،<br>گوشیت گوش می‌ده.</h1>
+      <p class="lead">دستیار صوتی فارسی‌زبان که همیشه روی گوشیته: چراغ قوه رو روشن می‌کنه، گوشی رو قفل می‌کنه، وای‌فای و بلوتوث و هات‌اسپات رو مدیریت می‌کنه، برنامه باز می‌کنه، جستجو می‌کنه و جوابت رو با صدای فارسی می‌خونه. بدون سرور، روی خود گوشی.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.0.0/JARVIS-android-1.0.0.apk"><svg><use href="#i-download"/></svg>دانلود APK — ۱۰.۶ مگابایت</a>
+        <a class="btn btn-ghost btn-lg" href="https://github.com/Incontinental/jarvis-android" target="_blank" rel="noopener"><svg><use href="#i-github"/></svg>سورس در گیت‌هاب</a>
+      </div>
+      <div class="hero-meta">
+        <span><svg><use href="#i-shield"/></svg> بدون ارسال صدا به سرور</span>
+        <span><svg><use href="#i-mic"/></svg> بیدار شدن با صدا، همیشه‌روشن</span>
+        <span><svg><use href="#i-code"/></svg> متن‌باز</span>
+      </div>
+    </div>
+
+    <div class="hero-visual">
+      <div class="halo" aria-hidden="true"></div>
+      <div class="bubble b1" aria-hidden="true"><svg><use href="#i-flash"/></svg> «چراغ قوه رو روشن کن»</div>
+      <div class="bubble v b2" aria-hidden="true"><svg><use href="#i-lock"/></svg> «گوشی رو قفل کن»</div>
+      <div class="bubble b3" aria-hidden="true"><svg><use href="#i-wifi"/></svg> «وای فای رو خاموش کن»</div>
+      <div class="bubble v b4" aria-hidden="true"><svg><use href="#i-spark"/></svg> <small>پاسخ:</small> چراغ قوه روشن شد.</div>
+
+      <div class="phone" aria-hidden="true">
+        <div class="screen">
+          <div class="app-head">
+            <span class="app-logo"><svg><use href="#i-spark"/></svg></span>
+            <div><h4>JARVIS</h4><small>دستیار صوتی هوشمند گوشی</small></div>
+            <span class="app-gear"><svg><use href="#i-settings"/></svg></span>
+          </div>
+          <div class="phone-orb-wrap">
+            <div class="orb" id="phoneOrb"><span class="ring"></span><span class="ring r2"></span><span class="ring r3"></span><span class="wave"></span><span class="core"></span></div>
+          </div>
+          <div class="app-status">
+            <h5 id="statusTitle">شنونده فعاله</h5>
+            <div class="say" id="sayLine">«چراغ قوه رو روشن کن»</div>
+          </div>
+          <div class="app-chips">
+            <span class="app-chip ok"><svg><use href="#i-check"/></svg>میکروفون</span>
+            <span class="app-chip ok"><svg><use href="#i-check"/></svg>اعلان</span>
+            <span class="app-chip ok"><svg><use href="#i-check"/></svg>دسترس‌پذیری</span>
+            <span class="app-chip ok"><svg><use href="#i-check"/></svg>مدیریت دستگاه</span>
+            <span class="app-chip no"><svg><use href="#i-check"/></svg>نمایش روی برنامه‌ها</span>
+          </div>
+          <div class="app-card">
+            <span class="badge"><svg><use href="#i-spark"/></svg> آخرین دستور</span>
+            <div class="heard" id="lastHeard">«چراغ قوه رو روشن کن»</div>
+            <div class="reply"><svg><use href="#i-spark"/></svg><span id="lastReply">چراغ قوه روشن شد.</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <div class="stats reveal">
+      <div class="stat"><b>۴۰+</b><span>دستور آماده فارسی</span></div>
+      <div class="stat"><b>۷</b><span>کنترل گوشی با یک جمله</span></div>
+      <div class="stat"><b>۰</b><span>سرور واسطه</span></div>
+      <div class="stat"><b>۱۰۰٪</b><span>رابط راست‌به‌چپ فارسی</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= features ======================= -->
+<section id="features">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow"><svg><use href="#i-spark"/></svg> امکانات</span>
+      <h2>یک دستیار واقعی برای گوشی، نه فقط یک میکروفون</h2>
+      <p>از چراغ قوه و قفل صفحه تا وای‌فای، برنامه‌ها، جستجوی گوگل و آلارم؛ همه با یک جمله فارسی.</p>
+    </div>
+    <div class="features">
+      <article class="feat wide reveal">
+        <span class="ico"><svg><use href="#i-mic"/></svg></span>
+        <div>
+          <h3>بیدار شدن همیشگی با «جارویس»</h3>
+          <p>سرویس شنونده به‌صورت پیش‌فرض فعال می‌مونه و به محض شنیدن کلمه بیدارسازی بیدار می‌شه. می‌تونی کلمات دلخواه اضافه کنی (مثل «هی جارویس») و یا دستور رو توی همون یک جمله بگی: «جارویس چراغ قوه رو روشن کن».</p>
+          <div class="tags"><span class="tag">اجرای یک‌ضربی</span><span class="tag">کلمات بیدارسازی دلخواه</span><span class="tag">تشخیص گفتار آفلاین</span><span class="tag">پاسخ صوتی فارسی</span></div>
+        </div>
+      </article>
+      <article class="feat reveal">
+        <span class="ico amber"><svg><use href="#i-flash"/></svg></span>
+        <h3>چراغ قوه و قفل صفحه</h3>
+        <p>«چراغ قوه رو روشن کن»، «گوشی رو قفل کن»، «منوی خاموشی رو باز کن». قفل صفحه با مدیریت دستگاه یا دسترس‌پذیری کار می‌کنه.</p>
+      </article>
+      <article class="feat reveal">
+        <span class="ico"><svg><use href="#i-wifi"/></svg></span>
+        <h3>وای‌فای، هات‌اسپات و بلوتوث</h3>
+        <p>روشن و خاموش کردن وای‌فای، هات‌اسپات، بلوتوث، دیتا، حالت پرواز و مکان. با روت مستقیم انجام می‌شه؛ بدون روت پنل مربوطه باز می‌شه.</p>
+      </article>
+      <article class="feat violet reveal">
+        <span class="ico"><svg><use href="#i-apps"/></svg></span>
+        <h3>باز کردن برنامه‌ها و سایت‌ها</h3>
+        <p>«تلگرام رو باز کن»، «یوتیوب رو باز کن»، «تنظیمات بلوتوث رو باز کن». اگه برنامه نصب نباشه، نسخه وبش باز می‌شه.</p>
+      </article>
+      <article class="feat green reveal">
+        <span class="ico"><svg><use href="#i-search"/></svg></span>
+        <h3>جستجوی گوگل با صدا</h3>
+        <p>«هواشناسی فردا رو جستجو کن» یا هر عبارت نامفهومی؛ JARVIS همون رو توی گوگل جستجو می‌کنه.</p>
+      </article>
+      <article class="feat violet reveal">
+        <span class="ico"><svg><use href="#i-key"/></svg></span>
+        <h3>کلمه کلیدی خودت</h3>
+        <p>هر عبارتی که بگی رو به یه کار وصل کن: باز کردن برنامه یا سایت، گفتن جمله، یا اجرای هر دستور داخلی. اولویت با کلمات خودته.</p>
+      </article>
+      <article class="feat reveal">
+        <span class="ico"><svg><use href="#i-volume"/></svg></span>
+        <h3>صدا، موسیقی و حالت گوشی</h3>
+        <p>«صدا رو زیاد کن»، «صدا رو قطع کن»، «آهنگ بعدی»، «موسیقی رو نگه دار»، «گوشی رو لرزشی کن» یا «بی‌صدا کن».</p>
+      </article>
+      <article class="feat green reveal">
+        <span class="ico"><svg><use href="#i-terminal"/></svg></span>
+        <h3>کنترل سیستم</h3>
+        <p>اسکرین‌شات، برگشت، رفتن به خانه، برنامه‌های اخیر، نوار اعلان و تنظیمات سریع؛ همه از طریق سرویس دسترس‌پذیری سبک.</p>
+      </article>
+      <article class="feat violet reveal">
+        <span class="ico"><svg><use href="#i-alarm"/></svg></span>
+        <h3>آلارم، تایمر، ساعت و باتری</h3>
+        <p>«ساعت ۷ و نیم آلارم بذار»، «تایمر یک ساعت و نیم»، «امروز چندمه» با تاریخ شمسی و «شارژ گوشی چقدره».</p>
+      </article>
+      <article class="feat green reveal">
+        <span class="ico"><svg><use href="#i-shield"/></svg></span>
+        <h3>حریم خصوصی و آفلاین</h3>
+        <p>تشخیص گفتار با سرویس خود گوشی انجام می‌شه و حالت «فقط آفلاین» هم داره؛ هیچ داده‌ای به سرور ما فرستاده نمی‌شه.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= commands explorer ======================= -->
+<section id="commands">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow"><svg><use href="#i-mic"/></svg> کتابخانه دستورها</span>
+      <h2>چی بگی، چی می‌شه</h2>
+      <p>دستورها رو جستجو کن یا دسته‌بندی‌ها رو ببین. هر چیزی که JARVIS می‌فهمه، با یه نگاه.</p>
+    </div>
+    <div class="cmd-tools reveal">
+      <label class="search">
+        <svg><use href="#i-search"/></svg>
+        <input id="cmdSearch" type="search" placeholder="جستجو در دستورها… مثلاً «وای فای» یا «آلارم»" aria-label="جستجو در دستورها">
+      </label>
+      <div class="filters" id="cmdFilters" role="tablist" aria-label="دسته‌بندی دستورها"></div>
+    </div>
+    <div class="cmd-grid" id="cmdGrid"></div>
+    <div class="cmd-empty" id="cmdEmpty" hidden>چیزی پیدا نشد؛ عبارت دیگه‌ای امتحان کن.</div>
+    <div class="cmd-count" id="cmdCount"></div>
+  </div>
+</section>
+
+<!-- ======================= keywords ======================= -->
+<section id="keywords">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow"><svg><use href="#i-key"/></svg> شخصی‌سازی</span>
+      <h2>کلمه کلیدی خودت رو بساز</h2>
+      <p>از تب «دستورها» ← «کلمه کلیدی خودت»؛ هر عبارتی که بگی، JARVIS کاری که تعیین کردی رو انجام می‌ده.</p>
+    </div>
+    <div class="split">
+      <div class="kw-cards reveal">
+        <div class="kw"><span class="ico"><svg><use href="#i-apps"/></svg></span><b>باز کردن برنامه</b><span>اسم برنامه یا پکیج، مثل «تلگرام» یا <code>com.whatsapp</code></span></div>
+        <div class="kw"><span class="ico"><svg><use href="#i-search"/></svg></span><b>باز کردن سایت</b><span>آدرس دلخواه، مثل <code>https://example.com</code></span></div>
+        <div class="kw"><span class="ico"><svg><use href="#i-volume"/></svg></span><b>گفتن جمله</b><span>JARVIS همون جمله رو با صدای فارسی می‌گه</span></div>
+        <div class="kw"><span class="ico"><svg><use href="#i-terminal"/></svg></span><b>اجرای دستور داخلی</b><span>مثلاً «نور اتاق» → «چراغ قوه رو روشن کن»</span></div>
+      </div>
+      <div class="terminal reveal" aria-label="نمونه اجرای دستورها">
+        <div class="bar"><i></i><i></i><i></i><span>نمونه اجرای دستورها (شبیه‌سازی)</span></div>
+        <div class="body">
+          <div class="row"><span class="who me">تو</span><span class="txt">«جارویس، <span class="k">نور اتاق</span>»</span></div>
+          <div class="row"><span class="who ai">JARVIS</span><span class="txt">کلمه کلیدی «نور اتاق» → اجرای دستور «چراغ قوه رو روشن کن» → «چراغ قوه روشن شد.»</span></div>
+          <div class="sep"></div>
+          <div class="row"><span class="who me">تو</span><span class="txt">«جارویس، <span class="k">سایت خودم</span>»</span></div>
+          <div class="row"><span class="who ai">JARVIS</span><span class="txt">کلمه کلیدی «سایت خودم» → باز کردن <code>https://example.com</code></span></div>
+          <div class="sep"></div>
+          <div class="row"><span class="who me">تو</span><span class="txt">«جارویس، ساعت ۷ و نیم آلارم بذار»</span></div>
+          <div class="row"><span class="who ai">JARVIS</span><span class="txt">آلارم ۷:۳۰ تنظیم شد.</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= setup ======================= -->
+<section id="setup">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow"><svg><use href="#i-check"/></svg> راه‌اندازی</span>
+      <h2>در چند دقیقه، آماده استفاده</h2>
+      <p>نصب APK و فعال کردن دسترسی‌ها؛ همه‌چیز از تب «خانه» و «تنظیمات» خود برنامه.</p>
+    </div>
+    <div class="steps">
+      <article class="step reveal">
+        <span class="num">۱</span>
+        <h3><svg><use href="#i-download"/></svg> نصب APK</h3>
+        <p>فایل <code>JARVIS-android-1.0.0.apk</code> رو از همین صفحه دانلود کن. اگر اندروید خواست، «نصب از منابع ناشناس» رو برای مرورگر یا فایل‌منیجرت اجازه بده.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">۲</span>
+        <h3><svg><use href="#i-mic"/></svg> میکروفون و اعلان</h3>
+        <p>از کارت‌های «دسترسی‌ها» در تب خانه، اجازه میکروفون و اعلان رو بده تا شنونده بتونه صدات رو بشنوه و وضعیتش رو نشون بده.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">۳</span>
+        <h3><svg><use href="#i-sliders"/></svg> دسترس‌پذیری</h3>
+        <p>در تنظیمات اندروید، سرویس <code>JARVIS</code> رو فعال کن؛ برای قفل صفحه، اسکرین‌شات، منوی خاموشی، برگشت به خانه، نوار اعلان و تنظیمات سریع.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">۴</span>
+        <h3><svg><use href="#i-shield"/></svg> مدیریت دستگاه</h3>
+        <p>فعالش کن تا «گوشی رو قفل کن» حتی بدون دسترس‌پذیری کار کنه. در حالت Device Owner هم ری‌استارت مستقیم ممکن می‌شه.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">۵</span>
+        <h3><svg><use href="#i-battery"/></svg> پس‌زمینه پایدار</h3>
+        <p>«نمایش روی برنامه‌های دیگه» رو اجازه بده و «معاف از بهینه‌سازی باتری» رو فعال کن تا شنونده در پس‌زمینه متوقف نشه و برنامه‌ها سریع باز بشن.</p>
+      </article>
+      <article class="step reveal">
+        <span class="num">۶</span>
+        <h3><svg><use href="#i-spark"/></svg> بگو «جارویس»</h3>
+        <p>در تب خانه «روشن کردن شنونده» رو بزن. حالا کافیه بگی «جارویس، چراغ قوه رو روشن کن». برای کنترل کامل، گزینه روت رو هم در تنظیمات فعال کن.</p>
+      </article>
+    </div>
+    <div class="note reveal">
+      <svg><use href="#i-check"/></svg>
+      <span>شنونده یک سرویس پیش‌زمینه با اعلان دائمی‌ست؛ از داخل اعلان می‌تونی <b>توقف / شروع / بستن</b> رو بزنی. با گفتن «خاموش شو» هم تا وقتی خودت دوباره شروعش نکنی گوش نمی‌ده.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= faq / limits ======================= -->
+<section id="faq">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow"><svg><use href="#i-help"/></svg> شفاف و صادقانه</span>
+      <h2>محدودیت‌های اندروید و پرسش‌های رایج</h2>
+      <p>چیزهایی که باید قبل از نصب بدونی؛ چون اندروید بعضی کارها رو به برنامه‌های عادی اجازه نمی‌ده.</p>
+    </div>
+    <div class="faq">
+      <details class="qa warn reveal" open>
+        <summary><span class="qi"><svg><use href="#i-wifi"/></svg></span> چرا وای‌فای یا بلوتوث با صدا مستقیم خاموش نمی‌شه؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">از <b>اندروید ۱۰ به بعد</b>، گوگل اجازه نمی‌ده برنامه‌های عادی وای‌فای، بلوتوث، حالت پرواز، هات‌اسپات، دیتا یا مکان رو مستقیم خاموش/روشن کنن. JARVIS در این حالت دو راه داره: اگر <b>روت</b> فعال باشه خودش مستقیم انجام می‌ده؛ وگرنه <b>پنل تنظیمات مربوطه</b> رو باز می‌کنه و صادقانه می‌گه «دستی تأیید کن».</div>
+      </details>
+      <details class="qa warn reveal">
+        <summary><span class="qi"><svg><use href="#i-power"/></svg></span> خاموش کردن یا ری‌استارت گوشی چطور کار می‌کنه؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">خاموش کردن یا ری‌استارت مستقیم فقط با <b>روت</b> یا وقتی JARVIS به‌عنوان <b>Device Owner</b> تنظیم شده باشه ممکنه. در غیر این صورت منوی خاموشی گوشی باز می‌شه تا خودت «خاموش» یا «ری‌استارت» رو بزنی.</div>
+      </details>
+      <details class="qa reveal">
+        <summary><span class="qi"><svg><use href="#i-lock"/></svg></span> قفل کردن گوشی با صدا چطور انجام می‌شه؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">با <b>مدیریت دستگاه</b> (قفل فوری) یا از طریق <b>دسترس‌پذیری</b> (اندروید ۹ به بالا). اگر هیچ‌کدوم فعال نباشه، راهنمایی می‌کنه کدوم دسترسی رو فعال کنی.</div>
+      </details>
+      <details class="qa reveal">
+        <summary><span class="qi"><svg><use href="#i-battery"/></svg></span> شنونده همیشه‌روشن باتری مصرف می‌کنه؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">بله، شنیدن مداوم میکروفون باتری مصرف می‌کنه. بعضی گوشی‌ها (شیائومی، هواوی، سامسونگ و…) سرویس‌های پس‌زمینه رو می‌کشن؛ پس <b>معافیت باتری</b> و <b>اجرای خودکار بعد از روشن شدن گوشی</b> رو فعال کن و در تنظیمات سازنده، برنامه رو از بهینه‌سازی کنار بذار.</div>
+      </details>
+      <details class="qa reveal">
+        <summary><span class="qi"><svg><use href="#i-mic"/></svg></span> تشخیص گفتار فارسی آفلاین کار می‌کنه؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">تشخیص گفتار به سرویس تشخیص گفتار نصب‌شده روی گوشی وابسته‌ست. حالت <b>«فقط آفلاین»</b> در تنظیمات وجود داره؛ اگر فارسی آفلاین روی گوشی نصب نباشه، خودکار از حالت آنلاین استفاده می‌شه تا دستورها از کار نیفتن.</div>
+      </details>
+      <details class="qa reveal">
+        <summary><span class="qi"><svg><use href="#i-help"/></svg></span> چرا پاسخ صوتی فارسی نمی‌گه یا صداش عجیبه؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">پاسخ صوتی با موتور TTS خود گوشی خونده می‌شه. برای فارسی، یه موتور گفتار فارسی (مثل Google TTS با بسته فارسی یا موتورهای ایرانی) نصب و فعال کن. در تنظیمات برنامه هم دکمه <b>«پخش صدای نمونه»</b> برای تست هست.</div>
+      </details>
+      <details class="qa warn reveal">
+        <summary><span class="qi"><svg><use href="#i-shield"/></svg></span> صداها کجا پردازش می‌شن؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">JARVIS سرور واسطه نداره و صدا رو جایی نمی‌فرسته. تشخیص گفتار با سرویس تشخیص گفتار خود اندروید انجام می‌شه (که بسته به تنظیمات گوشی ممکنه آفلاین یا آنلاین باشه) و منطق دستورها و پاسخ‌ها کاملاً روی خود گوشیه.</div>
+      </details>
+      <details class="qa reveal">
+        <summary><span class="qi"><svg><use href="#i-code"/></svg></span> این نسخه روی دستگاه واقعی تست شده؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
+        <div class="ans">این نسخه با ۱۲ گروه <b>تست واحد JVM</b> برای منطق دستورها و تشخیص کلمه بیدارسازی (همه موفق) بررسی شده و APK با موفقیت ساخته و امضا شده؛ اما در محیط ساخت دستگاه یا شبیه‌ساز اندروید در دسترس نبود، پس تست اجرای واقعی روی گوشی انجام نشده. اگه جایی مشکل دیدی، توی <b>Issues</b> گیت‌هاب گزارش بده.</div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= download ======================= -->
+<section id="download" style="padding-top: 20px;">
+  <div class="container">
+    <div class="dl-band reveal">
+      <span class="eyebrow"><svg><use href="#i-spark"/></svg> آماده‌ست</span>
+      <h2>گوشیت رو با صدا کنترل کن</h2>
+      <p>دانلود نسخه ۱.۰.۰ برای اندروید ۸ به بالا. متن‌بازه؛ می‌تونی سورسش رو ببینی، فورک کنی و بهترش کنی.</p>
+      <div class="dl-actions">
+        <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.0.0/JARVIS-android-1.0.0.apk"><svg><use href="#i-download"/></svg>دانلود APK</a>
+        <a class="btn btn-ghost btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/latest" target="_blank" rel="noopener"><svg><use href="#i-github"/></svg>صفحه ریلیزها</a>
+        <a class="btn btn-ghost btn-lg" href="https://github.com/Incontinental/jarvis-android" target="_blank" rel="noopener"><svg><use href="#i-code"/></svg>سورس کد</a>
+      </div>
+      <div class="dl-meta">
+        <span><svg><use href="#i-check"/></svg> نسخه ۱.۰.۰</span>
+        <span><svg><use href="#i-check"/></svg> ۱۰.۶ مگابایت</span>
+        <span><svg><use href="#i-check"/></svg> اندروید ۸ به بالا</span>
+        <span><svg><use href="#i-check"/></svg> امضاشده و آماده نصب</span>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- ======================= footer ======================= -->
+<footer>
+  <div class="container foot">
+    <div style="display:flex;align-items:center;gap:11px">
+      <span class="brand-mark" style="width:36px;height:36px;border-radius:11px"><svg style="width:19px;height:19px"><use href="#i-spark"/></svg></span>
+      <div><b style="color:var(--text)">JARVIS for Android</b><br><small>ساخته‌شده توسط <span class="heart">IQ STUDIO</span> • <span id="year">۲۰۲۶</span></small></div>
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/Incontinental/jarvis-android" target="_blank" rel="noopener">گیت‌هاب</a>
+      <a href="https://github.com/Incontinental/jarvis-android/releases" target="_blank" rel="noopener">ریلیزها</a>
+      <a href="https://github.com/Incontinental/jarvis-android/issues" target="_blank" rel="noopener">گزارش مشکل</a>
+      <a href="#commands">دستورها</a>
+      <a href="#download">دانلود</a>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/js/app.js" defer></script>
+</body>
+</html>

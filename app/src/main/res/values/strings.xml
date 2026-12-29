@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JARVIS</string>
+    <string name="accessibility_label">کنترل هوشمند JARVIS</string>
+    <string name="accessibility_desc">JARVIS از این سرویس برای قفل کردن صفحه، گرفتن اسکرین‌شات، باز کردن منوی خاموشی و برگرداندن سریع به صفحه اصلی استفاده می‌کند.</string>
+    <string name="channel_wake">شنونده JARVIS</string>
+    <string name="channel_wake_desc">اعلان دائمی برای شنیدن کلمه «جارویس» در پس‌زمینه</string>
+    <string name="channel_alert">پیام‌های JARVIS</string>
+    <string name="channel_alert_desc">پیام‌هایی که نیاز به توجه فوری دارند</string>
+</resources>
