@@ -4,11 +4,13 @@
   var E = window.JarvisEngine || null;
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   var synth = window.speechSynthesis || null;
+  var Live = window.JarvisLive || null;
 
   function $(id) { return document.getElementById(id); }
   var els = {
     orb: $('orb'), title: $('phaseTitle'), hint: $('phaseHint'), transcript: $('transcript'),
     notice: $('notice'), btnMic: $('btnMic'), btnTts: $('btnTts'), btnHands: $('btnHands'),
+    btnAi: $('btnAi'),
     btnQuit: $('btnQuit'), btnClear: $('btnClear'), form: $('askForm'), input: $('askInput'),
     log: $('log'), logEmpty: $('logEmpty')
   };
@@ -18,7 +20,18 @@
     wake: ['شنونده فعاله', 'کافیه بگی «جارویس»؛ بعدش دستورت رو بگو.'],
     command: ['بگو چی لازم داری…', 'مثلاً «کروم رو باز کن» یا «صدا رو کم کن».'],
     processing: ['دارم انجام می‌دم…', 'یه لحظه صبر کن.'],
-    speaking: ['دارم جواب می‌دم…', 'جواب رو برات می‌خونم.']
+    speaking: ['دارم جواب می‌دم…', 'جواب رو برات می‌خونم.'],
+    connecting: ['دارم به دستیار هوشمند وصل می‌شم…', 'یه لحظه صبر کن…'],
+    ailistening: ['هوش مصنوعی فعاله', 'کافیه بگی «جارویس» و بعد دستورت رو بگو.'],
+    aitalking: ['می‌شنوم…', 'بعد از جملت جواب می‌دم.'],
+    aiprocessing: ['دارم انجام می‌دم…', 'دستورت رو دارم اجرا می‌کنم.'],
+    aispeaking: ['دارم جواب می‌دم…', 'صدای جارویس رو می‌شنوی.']
+  };
+
+  var AI_PREF_KEY = 'jarvis_pc_ai_v1';
+  var AI_ERR_REASONS = {
+    'no-key': 'کلید Gemini پیدا نشد؛ حالت کلاسیک فعاله.',
+    'old-node': 'نسخهٔ Node.js برای هوش مصنوعی قدیمیه (Node 22+ لازمه)؛ حالت کلاسیک فعاله.'
   };
 
   var WELCOME = 'سلام! من جارویس هستم؛ دستیار صوتی کامپیوترت. بگو «جارویس» و بعد دستورت رو بگو، یا بزن «کمک» تا لیست کارها رو بگم.';
@@ -41,7 +54,15 @@
     noticeErr: false,
     voicesLoaded: false,
     voiceWarned: false,
-    backoff: 0
+    backoff: 0,
+    // --- Gemini Live (AI) mode ---
+    aiAvailable: false,
+    aiReason: '',
+    aiModel: '',
+    aiMode: false,
+    aiConnecting: false,
+    aiTalking: false,
+    aiMic: false
   };
 
   var current = null;
@@ -49,6 +70,15 @@
   var cmdTimer = 0;
   var voices = [];
   var logs = [];
+
+  // --- Gemini Live (AI) runtime ---
+  var liveCtl = null;
+  var aiRetry = 0;
+  var aiRetryTimer = 0;
+  var aiTurnTimer = 0;
+  var aiLastError = null;
+  var aiTurn = null;
+  var aiUserPref = true;
 
   // ------------------------------------------------------------------ small helpers
 
@@ -67,6 +97,13 @@
   }
 
   function derivePhase() {
+    if (state.aiMode) {
+      if (state.speaking) return 'aispeaking';
+      if (state.aiTalking) return 'aitalking';
+      if (state.busy) return 'aiprocessing';
+      if (state.aiConnecting || !state.aiMic) return 'connecting';
+      return 'ailistening';
+    }
     if (state.busy) return 'processing';
     if (state.speaking) return 'speaking';
     if (state.listening && (state.mode === 'command' || state.mode === 'manual')) return 'command';
@@ -88,18 +125,29 @@
     els.title.textContent = PHASES[phase][0];
     els.hint.textContent = PHASES[phase][1];
     els.transcript.textContent = state.transcript ? '«' + state.transcript + '»' : '';
+    var ai = state.aiMode;
     els.btnMic.textContent = state.listening ? 'خاموش کردن شنونده' : 'روشن کردن شنونده';
     els.btnMic.classList.toggle('stop', state.listening);
-    els.btnMic.disabled = !SR;
+    els.btnMic.disabled = ai || !SR;
     els.btnTts.classList.toggle('on', state.tts);
     els.btnTts.setAttribute('aria-pressed', state.tts ? 'true' : 'false');
+    els.btnTts.disabled = ai;
     els.btnHands.classList.toggle('on', state.handsFree);
     els.btnHands.setAttribute('aria-pressed', state.handsFree ? 'true' : 'false');
-    els.btnHands.disabled = !SR;
+    els.btnHands.disabled = ai || !SR;
+    if (els.btnAi) {
+      els.btnAi.classList.toggle('on', ai);
+      els.btnAi.setAttribute('aria-pressed', ai ? 'true' : 'false');
+      els.btnAi.disabled = !state.aiAvailable;
+      els.btnAi.textContent = state.aiAvailable ? (ai ? 'هوش مصنوعی: روشن' : 'هوش مصنوعی: خاموش') : 'هوش مصنوعی در دسترس نیست';
+      els.btnAi.title = state.aiAvailable
+        ? ('Gemini Live' + (state.aiModel ? ' — ' + state.aiModel.replace(/^models\//, '') : ''))
+        : (AI_ERR_REASONS[state.aiReason] || 'برای فعال شدن، کلید Gemini رو تنظیم کن.');
+    }
 
     var msg = state.noticeText;
     var err = state.noticeErr;
-    if (!msg && state.tts && synth && state.voicesLoaded && !pickVoice()) { msg = VOICE_MISSING; err = false; }
+    if (!msg && !ai && state.tts && synth && state.voicesLoaded && !pickVoice()) { msg = VOICE_MISSING; err = false; }
     if (msg) {
       els.notice.textContent = msg;
       els.notice.hidden = false;
@@ -166,6 +214,7 @@
   // ------------------------------------------------------------------ speech recognition (input)
 
   function startRec() {
+    if (state.aiMode) return;
     if (!SR || !state.listening || state.running || state.speaking) return;
     clearTimeout(restartTimer);
     var rec;
@@ -334,6 +383,16 @@
     var text = String(raw || '').trim();
     if (!text) return;
     if (state.busy) return;
+    if (state.aiMode && liveCtl && liveCtl.isReady()) {
+      var t = ensureAiTurn();
+      t.user = (cleanUserText(t) ? cleanUserText(t) + ' ' : '') + text;
+      state.transcript = cleanUserText(t);
+      state.busy = true;
+      touchAiTurn();
+      render();
+      liveCtl.sendText(text);
+      return;
+    }
     state.busy = true;
     clearTimeout(cmdTimer);
     showTranscript(text);
@@ -429,9 +488,264 @@
     els.logEmpty.hidden = logs.length > 0;
   }
 
+  // ------------------------------------------------------------------ Gemini Live (AI) mode
+
+  function meaningfulText(s) {
+    var t = String(s || '').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    try { if (!/[\p{L}\p{N}]/u.test(t)) return ''; } catch (e) { if (!/[A-Za-z0-9\u0600-\u06FF]/.test(t)) return ''; }
+    return t;
+  }
+
+  function cleanUserText(turn) {
+    return String((turn && turn.user) || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function ensureAiTurn() {
+    if (!aiTurn) aiTurn = { user: '', assistant: '', tool: null, entry: null };
+    return aiTurn;
+  }
+
+  function touchAiTurn() {
+    clearTimeout(aiTurnTimer);
+    aiTurnTimer = setTimeout(function () {
+      if (state.aiMode && aiTurn && (aiTurn.entry || aiTurn.user || aiTurn.assistant)) finalizeAiTurn(true);
+    }, 45000);
+  }
+
+  function finalizeAiTurn(force) {
+    clearTimeout(aiTurnTimer);
+    var turn = aiTurn;
+    aiTurn = null;
+    state.busy = false;
+    if (!turn) { render(); return; }
+    var user = cleanUserText(turn);
+    var assistant = meaningfulText(turn.assistant);
+    var tool = turn.tool;
+    var entry = turn.entry;
+    if (entry) {
+      entry.reply = assistant || (tool && tool.reply) || 'انجام شد.';
+      entry.ok = tool ? !!tool.ok : true;
+      delete entry.pending;
+      saveLog();
+      renderLog();
+    } else if (assistant) {
+      logs.push({ t: Date.now(), heard: user || '—', reply: assistant, ok: true });
+      trimLogs();
+      saveLog();
+      renderLog();
+    }
+    state.transcript = '';
+    render();
+  }
+
+  function stopAiController() {
+    clearTimeout(aiRetryTimer);
+    aiRetryTimer = 0;
+    if (liveCtl) {
+      var c = liveCtl;
+      liveCtl = null;
+      try { c.stop(); } catch (e) {}
+    }
+  }
+
+  function stopAiInternal() {
+    state.aiMode = false;
+    state.aiConnecting = false;
+    state.aiTalking = false;
+    state.aiMic = false;
+    state.speaking = false;
+    state.busy = false;
+    stopAiController();
+    clearTimeout(aiTurnTimer);
+    aiTurn = null;
+    state.transcript = '';
+    render();
+  }
+
+  function aiUserTextCommit(text) {
+    var entry = aiTurn && aiTurn.entry;
+    if (entry) {
+      if (!entry.heard || entry.heard === 'دستور') entry.heard = text;
+      renderLog();
+    }
+  }
+
+  function startAiController() {
+    stopAiController();
+    if (!state.aiMode || !Live) return;
+    state.aiConnecting = true;
+    state.aiMic = false;
+    state.speaking = false;
+    state.aiTalking = false;
+    state.busy = false;
+    state.transcript = '';
+    aiTurn = null;
+    render();
+    liveCtl = Live.create({
+      onReady: function () {
+        if (!state.aiMode) return;
+        state.aiConnecting = false;
+        aiRetry = 0;
+        aiLastError = null;
+        clearNotice();
+        render();
+      },
+      onListening: function (on) { if (!state.aiMode) return; state.aiMic = !!on; render(); },
+      onTalking: function (on) { if (!state.aiMode) return; state.aiTalking = !!on; render(); },
+      onSpeaking: function (on) { if (!state.aiMode) return; state.speaking = !!on; render(); },
+      onUserText: function (ev) {
+        if (!state.aiMode) return;
+        var turn = ensureAiTurn();
+        turn.user += String((ev && ev.text) || '');
+        touchAiTurn();
+        state.transcript = cleanUserText(turn);
+        aiUserTextCommit(state.transcript);
+        render();
+      },
+      onTool: function (ev) {
+        if (!state.aiMode) return;
+        var turn = ensureAiTurn();
+        touchAiTurn();
+        var cmd = String((ev && ev.command) || '').trim();
+        if (ev.phase === 'start') {
+          turn.tool = { command: cmd, reply: '', ok: true };
+          if (!turn.entry) {
+            turn.entry = { t: Date.now(), heard: cleanUserText(turn) || cmd || 'دستور', reply: 'در حال اجرا…', ok: true, pending: true };
+            logs.push(turn.entry);
+            trimLogs();
+          } else {
+            turn.entry.reply = 'در حال اجرا…';
+            turn.entry.pending = true;
+          }
+          state.busy = true;
+          saveLog();
+          renderLog();
+          render();
+        } else if (ev.phase === 'done') {
+          turn.tool = { command: cmd, reply: String((ev && ev.reply) || ''), ok: !!(ev && ev.ok) };
+          if (turn.entry) {
+            turn.entry.ok = !!(ev && ev.ok);
+            turn.entry.reply = meaningfulText(turn.assistant) || String((ev && ev.reply) || 'انجام شد.');
+            renderLog();
+          }
+        }
+      },
+      onAssistantText: function (ev) {
+        if (!state.aiMode) return;
+        var turn = ensureAiTurn();
+        turn.assistant += String((ev && ev.text) || '');
+        touchAiTurn();
+        var m = meaningfulText(turn.assistant);
+        if (turn.entry && m) { turn.entry.reply = m; renderLog(); }
+      },
+      onTurnComplete: function () { if (state.aiMode) finalizeAiTurn(false); },
+      onInterrupted: function () { if (state.aiMode && state.speaking) { state.speaking = false; render(); } },
+      onReconnecting: function () {},
+      onError: function (ev) {
+        if (!state.aiMode || !ev) return;
+        if (ev.code === 'mic' || ev.code === 'unsupported') {
+          aiLastError = null;
+          fallbackToClassic(ev.message || 'میکروفون در دسترس نیست.');
+          return;
+        }
+        aiLastError = { code: ev.code || 'api', message: ev.message || 'خطای Gemini' };
+      },
+      onClosed: function (info) { handleAiClosed(info || {}); }
+    });
+    liveCtl.start();
+  }
+
+  function scheduleAiReconnect(delay, notice) {
+    clearTimeout(aiRetryTimer);
+    state.aiConnecting = true;
+    if (notice) setNotice(notice, false); else render();
+    aiRetryTimer = setTimeout(function () {
+      aiRetryTimer = 0;
+      if (!state.aiMode) return;
+      startAiController();
+    }, delay);
+  }
+
+  function handleAiClosed(info) {
+    if (!state.aiMode) return;
+    state.aiConnecting = true;
+    state.aiMic = false;
+    state.aiTalking = false;
+    state.speaking = false;
+    if (aiTurn && (aiTurn.entry || aiTurn.user || aiTurn.assistant)) finalizeAiTurn(true);
+    var err = aiLastError;
+    aiLastError = null;
+    if (err) {
+      if ((err.code === 'network' || err.code === 'api') && aiRetry < 2) {
+        aiRetry++;
+        scheduleAiReconnect(aiRetry * 900, '');
+        return;
+      }
+      fallbackToClassic(err.message);
+      return;
+    }
+    if (info.wasReady) {
+      if (aiRetry < 8) { aiRetry++; scheduleAiReconnect(450, ''); return; }
+      fallbackToClassic('اتصال هوش مصنوعی مدام قطع می‌شه؛ فعلاً حالت کلاسیک رو روشن کردم.');
+      return;
+    }
+    if (aiRetry < 2) { aiRetry++; scheduleAiReconnect(aiRetry * 900, ''); return; }
+    fallbackToClassic('به Gemini وصل نشدم؛ حالت کلاسیک رو روشن کردم. اینترنت، پروکسی یا کلید API رو چک کن.');
+  }
+
+  function fallbackToClassic(message) {
+    stopAiInternal();
+    aiRetry = 0;
+    aiLastError = null;
+    if (SR && E) {
+      beginListening(false);
+      if (message) setNotice(message, true);
+    } else {
+      setNotice(message || '', true);
+      render();
+    }
+  }
+
+  function startAi() {
+    if (!state.aiAvailable || !Live || !Live.supported()) {
+      setNotice('این مرورگر از حالت هوش مصنوعی پشتیبانی نمی‌کنه؛ Chrome یا Edge رو باز کن.', true);
+      return;
+    }
+    stopListening();
+    try { if (synth) synth.cancel(); } catch (e) {}
+    state.aiMode = true;
+    aiRetry = 0;
+    aiLastError = null;
+    clearNotice();
+    startAiController();
+  }
+
+  function toggleAi() {
+    if (!state.aiAvailable) return;
+    if (state.aiMode) {
+      stopAiInternal();
+      aiRetry = 0;
+      aiLastError = null;
+      aiUserPref = false;
+      saveAiPref();
+      clearNotice();
+      if (SR && E) beginListening(false); else render();
+    } else {
+      aiUserPref = true;
+      saveAiPref();
+      startAi();
+    }
+  }
+
+  function unlockAudio() {
+    if (liveCtl) { try { liveCtl.unlockAudio(); } catch (e) {} }
+  }
+
   // ------------------------------------------------------------------ controls
 
   function beginListening(manual) {
+    if (state.aiMode) return;
     if (!SR) { setNotice(SR_MISSING, true); return; }
     state.listening = true;
     state.mode = manual ? 'manual' : (state.handsFree ? 'wake' : 'manual');
@@ -451,10 +765,12 @@
   }
 
   els.btnMic.addEventListener('click', function () {
+    if (state.aiMode) return;
     if (state.listening) stopListening(); else beginListening(true);
   });
 
   els.btnHands.addEventListener('click', function () {
+    if (state.aiMode) return;
     state.handsFree = !state.handsFree;
     if (state.handsFree) {
       if (!state.listening) { beginListening(false); return; }
@@ -471,11 +787,14 @@
   });
 
   els.btnTts.addEventListener('click', function () {
+    if (state.aiMode) return;
     state.tts = !state.tts;
     if (!state.tts) { try { if (synth) synth.cancel(); } catch (e) {} }
     else { clearNotice(); loadVoices(); }
     render();
   });
+
+  if (els.btnAi) els.btnAi.addEventListener('click', toggleAi);
 
   els.btnClear.addEventListener('click', function () {
     logs = [];
@@ -486,6 +805,7 @@
   els.btnQuit.addEventListener('click', function () {
     if (!window.confirm('جارویس بسته بشه؟ برای استفادهٔ دوباره start.bat رو اجرا کن.')) return;
     stopListening();
+    stopAiController();
     fetch('/api/quit', { method: 'POST' }).then(function () {
       setNotice('سرور جارویس بسته شد. می‌تونی این تب رو ببندی.', false);
     }).catch(function () {
@@ -503,27 +823,66 @@
 
   // ------------------------------------------------------------------ init
 
-  function init() {
-    loadLog();
-    renderLog();
-    render();
+  function loadAiPref() {
+    try { aiUserPref = window.localStorage.getItem(AI_PREF_KEY) !== '0'; } catch (e) { aiUserPref = true; }
+  }
 
+  function saveAiPref() {
+    try { window.localStorage.setItem(AI_PREF_KEY, aiUserPref ? '1' : '0'); } catch (e) {}
+  }
+
+  function startClassic() {
     if (!SR) {
       setNotice(SR_MISSING, true);
       els.btnMic.disabled = true;
       els.btnHands.disabled = true;
+      render();
     } else if (!E) {
       setNotice('موتور دستورها بارگذاری نشد؛ صفحه رو دوباره باز کن.', true);
     } else {
       setTimeout(function () { beginListening(false); }, 350);
     }
+  }
 
-    if (synth) {
-      loadVoices();
-      try { synth.onvoiceschanged = loadVoices; } catch (e) {}
-      setTimeout(loadVoices, 700);
-      setTimeout(loadVoices, 2000);
-    }
+  function initVoices() {
+    if (!synth) return;
+    loadVoices();
+    try { synth.onvoiceschanged = loadVoices; } catch (e) {}
+    setTimeout(loadVoices, 700);
+    setTimeout(loadVoices, 2000);
+  }
+
+  function init() {
+    loadLog();
+    loadAiPref();
+    renderLog();
+    render();
+    initVoices();
+    document.addEventListener('pointerdown', unlockAudio, true);
+    document.addEventListener('keydown', unlockAudio, true);
+
+    fetch('/api/state')
+      .then(function (r) { return r.json(); })
+      .catch(function () { return null; })
+      .then(function (st) {
+        if (st && st.ok) {
+          state.aiAvailable = !!st.ai;
+          state.aiReason = st.aiReason || '';
+          state.aiModel = st.aiModel || '';
+        }
+        render();
+        if (state.aiAvailable && aiUserPref && Live && Live.supported()) {
+          startAi();
+          return;
+        }
+        if (state.aiAvailable && aiUserPref && Live && !Live.supported()) {
+          setNotice('مرورگرت از حالت هوش مصنوعی پشتیبانی نمی‌کنه؛ حالت کلاسیک فعال شد. برای حالت هوش مصنوعی این صفحه رو با Chrome یا Edge باز کن.', false);
+        }
+        if (!st || !st.ok) {
+          // state endpoint unavailable (e.g. opened as a plain file): classic mode still works through relative APIs only when served
+        }
+        startClassic();
+      });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

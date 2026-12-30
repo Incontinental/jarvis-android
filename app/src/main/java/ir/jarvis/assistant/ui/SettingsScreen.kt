@@ -46,7 +46,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ir.jarvis.assistant.core.JarvisState
+import ir.jarvis.assistant.core.LiveProtocol
 import ir.jarvis.assistant.core.RootShell
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -90,6 +94,10 @@ fun SettingsScreen(
     var aliases by remember { mutableStateOf(prefs.wakeAliases) }
     var ssid by remember { mutableStateOf(prefs.hotspotSsid) }
     var pass by remember { mutableStateOf(prefs.hotspotPass) }
+    var aiEnabled by remember { mutableStateOf(prefs.aiEnabled) }
+    var aiKey by remember { mutableStateOf(prefs.geminiKey) }
+    var aiModel by remember { mutableStateOf(prefs.aiModel) }
+    var aiVoice by remember { mutableStateOf(prefs.aiVoice) }
 
     var rootCheck by remember { mutableIntStateOf(0) }
     var rootState by remember { mutableStateOf<String?>(null) }
@@ -160,6 +168,57 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(ttsNote.orEmpty(), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFDE68A))
                 }
+            }
+        }
+
+        // ------------------------------------------------ AI (Gemini Live)
+        Spacer(Modifier.height(10.dp))
+        SectionTitle("هوش مصنوعی (Gemini Live)")
+        GlassCard(modifier = Modifier.fillMaxWidth(), padding = 14.dp) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("حالت هوش مصنوعی", style = MaterialTheme.typography.titleSmall, color = TextMain, fontWeight = FontWeight.Bold)
+                        Text("به‌جای تشخیص گفتار گوشی، مستقیم با Gemini Live حرف می‌زنی؛ مدل خودش فارسی جواب صوتی می‌ده و دستورها رو با همون موتور امن JARVIS اجرا می‌کنه. فقط وقتی جواب می‌ده که «جارویس» بگی.", style = MaterialTheme.typography.bodySmall, color = TextDim)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    SwitchPill(checked = aiEnabled, onCheckedChange = { aiEnabled = it; prefs.aiEnabled = it })
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = aiKey, onValueChange = { aiKey = it; prefs.geminiKey = it },
+                    label = { Text("کلید Gemini API") },
+                    placeholder = { Text("از Google AI Studio (aistudio.google.com) بگیر و این‌جا بچسبون", color = TextFaint) },
+                    singleLine = true, shape = RoundedCornerShape(14.dp), colors = settingsFieldColors(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = TextDim) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = aiModel, onValueChange = { aiModel = it; prefs.aiModel = it },
+                    label = { Text("مدل") },
+                    placeholder = { Text(LiveProtocol.DEFAULT_MODEL, color = TextFaint) },
+                    singleLine = true, shape = RoundedCornerShape(14.dp), colors = settingsFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton(text = "صدا: " + aiVoice, onClick = {
+                        val i = LiveProtocol.VOICES.indexOf(aiVoice)
+                        aiVoice = LiveProtocol.VOICES[(i + 1) % LiveProtocol.VOICES.size]
+                        prefs.aiVoice = aiVoice
+                    }, icon = Icons.Filled.GraphicEq, tint = VioletSoft)
+                    Text("با هر بار زدن، صدای مدل عوض می‌شه.", style = MaterialTheme.typography.labelMedium, color = TextDim)
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "• کلید فقط روی همین گوشی ذخیره می‌شه و داخل APK نیست. چون APK عمومیه، کلیدت رو در اختیار کسی نذار و اگه لو رفت از AI Studio کلید تازه بگیر.\n" +
+                    "• در این حالت صدای میکروفون به سرورهای Google (Gemini API) فرستاده می‌شه و به اینترنت نیاز داری؛ در حالت خاموش، تشخیص گفتار همون سرویس گوشیه.\n" +
+                    "• سهمیهٔ رایگان Gemini محدوده؛ اگه تموم بشه یا کلید قبول نشه، پیام می‌ده و موقتاً به حالت کلاسیک برمی‌گرده.\n" +
+                    "• بعد از عوض کردن این تنظیمات، شنونده رو یه بار خاموش و دوباره روشن کن.",
+                    style = MaterialTheme.typography.labelSmall, color = TextDim
+                )
             }
         }
 
@@ -234,7 +293,7 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(14.dp))
         Text(
-            "JARVIS for Android • نسخه ۱.۱.۰\nدستیار صوتی روی گوشی؛ بدون سرور و بدون ارسال صدا به جایی جز سرویس تشخیص گفتار خود گوشی.",
+            "JARVIS for Android • نسخه ۱.۲.۰\nدستیار صوتی روی گوشی. در حالت کلاسیک بدون سرور و آفلاین؛ در حالت هوش مصنوعی (اختیاری) صدا فقط وقتی شنونده فعاله به Gemini Live فرستاده می‌شه.",
             style = MaterialTheme.typography.labelSmall, color = TextFaint, modifier = Modifier.fillMaxWidth()
         )
     }

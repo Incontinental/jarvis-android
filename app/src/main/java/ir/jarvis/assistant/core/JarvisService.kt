@@ -59,6 +59,15 @@ class JarvisService : Service() {
     private var cmdSession: RecognizerSession? = null
     private var gen = 0
 
+    /** Gemini Live session (AI mode); null while in classic mode. */
+    private var live: LiveSession? = null
+    private var liveFailures = 0
+    private var aiDisabledThisRun = false
+    private var liveHeard = ""
+    private var liveAssistantText = StringBuilder()
+    private var liveToolReply = ""
+    private var pendingSleep = false
+
     private var active = false
     private var pausedByUser = false
     private var sleeping = false
@@ -120,7 +129,7 @@ class JarvisService : Service() {
             stopEverything()
             return START_NOT_STICKY
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (!aiWanted() && !SpeechRecognizer.isRecognitionAvailable(this)) {
             JarvisState.setNotice("سرویس تشخیص گفتار روی این گوشی در دسترس نیست. اپلیکیشن Google یا سرویس تشخیص گفتار گوشی رو نصب/فعال کن.")
             setPhase(Phase.PAUSED)
             return START_STICKY
@@ -133,11 +142,27 @@ class JarvisService : Service() {
         ensureTts()
         if (!wasActive) {
             consecutiveErrors = 0
+            liveFailures = 0
+            aiDisabledThisRun = false
             beginWake()
         } else {
             updateNotification(JarvisState.phase.value)
         }
         return START_STICKY
+    }
+
+    /** True when the listener should run in Gemini Live mode for this turn. */
+    private fun aiWanted(): Boolean =
+        !aiDisabledThisRun && JarvisState.prefs.aiEnabled && LiveProtocol.sanitizeKey(JarvisState.prefs.geminiKey).isNotEmpty()
+
+    private fun stopLive() {
+        val l = live
+        live = null
+        try { l?.stop() } catch (t: Throwable) {}
+        liveHeard = ""
+        liveAssistantText = StringBuilder()
+        liveToolReply = ""
+        pendingSleep = false
     }
 
     private fun ensureTts() {
@@ -149,6 +174,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         active = false
         cancelCallbacks()
+        stopLive()
         wakeSession?.release()
         wakeSession = null
         cmdSession?.release()
@@ -221,6 +247,7 @@ class JarvisService : Service() {
         if (!active) { setPhase(if (sleeping || pausedByUser) Phase.PAUSED else Phase.STOPPED); return }
         if (sleeping || pausedByUser) { setPhase(Phase.PAUSED); return }
         if (JarvisState.prefs.pauseDuringMedia && mediaPlaying()) { enterMediaWait(); return }
+        if (aiWanted()) { beginLive(); return }
         cancelCallbacks()
         val myGen = gen
         val s = wakeSession ?: RecognizerSession(this).also { wakeSession = it }
@@ -389,10 +416,186 @@ class JarvisService : Service() {
         return steps[(consecutiveErrors - 1).coerceIn(0, steps.size - 1)]
     }
 
+    // ------------------------------------------------------------------ Gemini Live (AI mode)
+
+    private fun beginLive() {
+        if (!active) { setPhase(if (sleeping || pausedByUser) Phase.PAUSED else Phase.STOPPED); return }
+        if (sleeping || pausedByUser) { setPhase(Phase.PAUSED); return }
+        if (JarvisState.prefs.pauseDuringMedia && mediaPlaying()) { enterMediaWait(); return }
+        if (!hasMicPermission()) {
+            JarvisState.setNotice("دسترسی میکروفون داده نشده؛ شنونده نمی‌تونه کار کنه.")
+            setPhase(Phase.PAUSED)
+            return
+        }
+        cancelCallbacks()
+        stopLive()
+        wakeSession?.abort()
+        releaseCmd()
+        val prefs = JarvisState.prefs
+        val key = LiveProtocol.sanitizeKey(prefs.geminiKey)
+        if (key.isEmpty()) {
+            aiDisabledThisRun = true
+            JarvisState.setNotice("کلید Gemini ثبت نشده؛ با حالت کلاسیک ادامه می‌دم.")
+            if (SpeechRecognizer.isRecognitionAvailable(this)) beginWake() else setPhase(Phase.PAUSED)
+            return
+        }
+        setPhase(Phase.WAKE_LISTENING)
+        JarvisState.setPartial("")
+        val session = LiveSession(this, key, prefs.aiModel, prefs.aiVoice, liveListener, ::executeLiveCommand)
+        live = session
+        session.start()
+    }
+
+    private val liveListener = object : LiveSession.Listener {
+        override fun onReady() {
+            if (live == null) return
+            liveFailures = 0
+            JarvisState.setNotice(null)
+            val ph = JarvisState.phase.value
+            if (ph != Phase.SPEAKING && ph != Phase.PROCESSING) setPhase(Phase.WAKE_LISTENING)
+        }
+
+        override fun onUserText(text: String, addressed: Boolean) {
+            if (live == null) return
+            JarvisState.setPartial(text)
+            if (addressed) {
+                liveHeard = (liveHeard + text).takeLast(300)
+                onWakeHeard()
+                if (JarvisState.phase.value == Phase.WAKE_LISTENING) setPhase(Phase.COMMAND_LISTENING)
+            }
+        }
+
+        override fun onAssistantText(text: String) {
+            if (live == null) return
+            liveAssistantText.append(text)
+        }
+
+        override fun onToolStart(command: String) {
+            if (live == null) return
+            liveToolReply = ""
+            setPhase(Phase.PROCESSING)
+            JarvisState.setPartial(command)
+        }
+
+        override fun onToolDone(command: String, reply: String, ok: Boolean) {
+            if (live == null) return
+            liveToolReply = reply
+            record(command, reply, ok)
+        }
+
+        override fun onSpeaking(playing: Boolean) {
+            if (live == null) return
+            if (playing) {
+                if (JarvisState.phase.value != Phase.PROCESSING) setPhase(Phase.SPEAKING)
+            } else if (JarvisState.phase.value == Phase.SPEAKING) {
+                setPhase(Phase.WAKE_LISTENING)
+            }
+        }
+
+        override fun onTurnComplete() {
+            if (live == null) return
+            val reply = liveAssistantText.toString().trim()
+            if (liveToolReply.isEmpty() && reply.isNotEmpty() && reply.any { it.isLetterOrDigit() }) {
+                record(liveHeard, reply, true)
+            }
+            liveHeard = ""
+            liveAssistantText = StringBuilder()
+            liveToolReply = ""
+            JarvisState.setPartial("")
+            if (pendingSleep) {
+                pendingSleep = false
+                sleeping = true
+                stopLive()
+                if (active) { setPhase(Phase.PAUSED); updateNotification(Phase.PAUSED) }
+                return
+            }
+            if (active && !sleeping && !pausedByUser) {
+                if (JarvisState.phase.value != Phase.WAKE_LISTENING) setPhase(Phase.WAKE_LISTENING)
+            }
+        }
+
+        override fun onError(code: String, detail: String) {
+            if (live == null) return
+            live = null
+            onLiveEnded(code, detail)
+        }
+
+        override fun onClosed(code: Int) {
+            if (live == null) return
+            live = null
+            liveHeard = ""
+            liveAssistantText = StringBuilder()
+            liveToolReply = ""
+            // clean close (session time limit / goAway): reconnect quietly
+            scheduleLiveReconnect(600L)
+        }
+    }
+
+    /** Runs a model-requested command through the local engine and returns the reply for the model. */
+    private fun executeLiveCommand(command: String, done: (ExecResult) -> Unit) {
+        val clean = command.trim()
+        if (clean.isEmpty()) { done(ExecResult(false, "دستور خالی بود؛ چیزی اجرا نشد.")); return }
+        val prefs = JarvisState.prefs
+        val plan = try {
+            CommandEngine.parse(clean, prefs.customRules, prefs.webFallback)
+        } catch (t: Throwable) { null }
+        if (plan == null) {
+            done(ExecResult(false, "این دستور رو نفهمیدم. از کاربر بخواه ساده‌تر و در یک جمله بگه، یا بگو «کمک» تا فهرست کارها رو بگی."))
+            return
+        }
+        if (plan is Plan.Sleep) {
+            pendingSleep = true
+            done(ExecResult(true, "باشه، فعلاً گوش نمی‌دم."))
+            return
+        }
+        scope.launch {
+            val r = try {
+                executor.execute(plan)
+            } catch (t: Throwable) {
+                ExecResult(false, "انجامش ندادم؛ یه خطایی پیش اومد.")
+            }
+            done(r)
+        }
+    }
+
+    private fun backoffLive(): Long = if (liveFailures <= 1) 700L else 1800L
+
+    private fun scheduleLiveReconnect(delay: Long) {
+        cancelCallbacks()
+        schedule(delay) {
+            if (active && !sleeping && !pausedByUser) {
+                if (aiWanted()) beginLive() else beginWake()
+            }
+        }
+    }
+
+    private fun onLiveEnded(code: String, detail: String) {
+        val text = LiveProtocol.errorText(code)
+        val fatal = code == "auth" || code == "quota" || code == "model" || code == "no-key" || code == "mic"
+        if (fatal) {
+            aiDisabledThisRun = true
+            liveFailures = 0
+            JarvisState.setNotice(text + " تا دوباره روشن کردن شنونده، حالت کلاسیک.")
+            scheduleLiveReconnect(500L)
+            return
+        }
+        liveFailures++
+        if (liveFailures > 2) {
+            aiDisabledThisRun = true
+            liveFailures = 0
+            JarvisState.setNotice(text + " به حالت کلاسیک برمی‌گردم.")
+            scheduleLiveReconnect(500L)
+            return
+        }
+        JarvisState.setNotice(text + " دوباره وصل می‌شم… (تلاش " + liveFailures + ")")
+        scheduleLiveReconnect(backoffLive())
+    }
+
     // ------------------------------------------------------------------ media wait
 
     private fun enterMediaWait() {
         cancelCallbacks()
+        stopLive()
         wakeSession?.abort()
         mediaIdleChecks = 0
         if (!active) return
@@ -519,6 +722,7 @@ class JarvisService : Service() {
 
     private fun handleCommand(text: String) {
         cancelCallbacks()
+        stopLive()
         wakeSession?.abort()
         releaseCmd()
         val clean = text.trim()
@@ -611,6 +815,7 @@ class JarvisService : Service() {
     private fun pauseByUser() {
         pausedByUser = true
         cancelCallbacks()
+        stopLive()
         wakeSession?.abort()
         releaseCmd()
         tts?.stop()
@@ -622,11 +827,12 @@ class JarvisService : Service() {
     private fun resumeFromPause() {
         sleeping = false
         pausedByUser = false
-        if (hasMicPermission() && SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (hasMicPermission() && (aiWanted() || SpeechRecognizer.isRecognitionAvailable(this))) {
             active = true
             JarvisState.setNotice(null)
             ensureTts()
             consecutiveErrors = 0
+            liveFailures = 0
             beginWake()
         } else {
             setPhase(Phase.PAUSED)
@@ -636,6 +842,7 @@ class JarvisService : Service() {
     private fun stopEverything() {
         active = false
         cancelCallbacks()
+        stopLive()
         wakeSession?.release()
         wakeSession = null
         releaseCmd()

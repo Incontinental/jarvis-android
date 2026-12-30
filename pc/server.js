@@ -7,10 +7,13 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { spawn, execFileSync } = require('node:child_process');
 const engine = require('./lib/engine');
 const sys = require('./lib/system');
+const wsLib = require('./lib/ws');
+const live = require('./lib/live');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const PORT = parseInt(process.env.JARVIS_PORT || '8765', 10);
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -149,6 +152,30 @@ async function executePlan(plan) {
   }
 }
 
+// ------------------------------------------------------------------ AI tool execution
+
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+// Called by the Live bridge: the model sends one Persian command, we run it locally.
+async function executeTool(command) {
+  var text = String(command == null ? '' : command).trim().slice(0, 600);
+  if (!text) {
+    return { ok: false, plan: 'empty', reply: 'دستور خالی بود و کاری انجام ندادم. لازم نبود run_command صدا بزنی؛ اگر کاربر فقط احوال‌پرسی کرد، خودت کوتاه جواب بده.' };
+  }
+  var plan = engine.parse(text);
+  if (plan.type === 'empty' || plan.type === 'unknown') {
+    return {
+      ok: false,
+      plan: plan.type,
+      reply: 'این دستور رو نشناختم و انجامش ندادم. اگر احوال‌پرسی یا سؤال عمومی بود که لازم نبود run_command صدا بزنی؛ خودت جواب بده. اگر دستور بود، از کاربر بخواه همان کار را ساده‌تر و در یک جمله واحد بگه یا بگه «کمک».'
+    };
+  }
+  // small safety pause so rapid repeated tool calls cannot flood key presses
+  await sleep(40);
+  var result = await executePlan(plan);
+  return { ok: !!result.ok, reply: result.reply, plan: plan.type, detail: result.detail || null };
+}
+
 // ------------------------------------------------------------------ http helpers
 
 function localOnly(req) {
@@ -225,6 +252,71 @@ function serveHtml(res, file, method) {
   });
 }
 
+// ------------------------------------------------------------------ AI status + live socket
+
+function aiStatus() {
+  var cfg = live.loadConfig();
+  if (!cfg.key) return { ok: false, reason: 'no-key', model: null, voice: null };
+  if (typeof WebSocket !== 'function') return { ok: false, reason: 'old-node', model: cfg.model, voice: cfg.voice };
+  return { ok: true, reason: '', model: cfg.model, voice: cfg.voice };
+}
+
+var liveClients = new Set();
+
+function handleLiveConnection(conn) {
+  liveClients.add(conn);
+  var bridge = null;
+  var send = function (obj) {
+    if (!conn.closed) conn.sendText(JSON.stringify(obj));
+  };
+  var hb = setInterval(function () {
+    if (conn.closed) return;
+    conn.isAlive = false;
+    conn.ping();
+    setTimeout(function () { if (!conn.closed && !conn.isAlive) conn.terminate(); }, 15000).unref();
+  }, 25000);
+  if (hb.unref) hb.unref();
+  conn.on('message', function (data, isBinary) {
+    if (isBinary || !bridge) return;
+    try { bridge.handleClient(data); } catch (e) {}
+  });
+  conn.on('close', function () {
+    clearInterval(hb);
+    liveClients.delete(conn);
+    if (bridge) { try { bridge.stop(); } catch (e) {} }
+  });
+  // reload config for every session so dropping a new key/model works without restart
+  bridge = live.createBridge({
+    config: live.loadConfig(),
+    execute: executeTool,
+    send: send,
+    onClose: function () { try { if (!conn.closed) conn.close(1000, 'closed'); } catch (e) {} }
+  });
+  bridge.start();
+}
+
+function handleUpgrade(req, socket, head) {
+  socket.on('error', function () { try { socket.destroy(); } catch (e) {} });
+  var refuse = function (code, text) {
+    try { socket.write('HTTP/1.1 ' + code + ' ' + text + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); } catch (e) {}
+    try { socket.destroy(); } catch (e) {}
+  };
+  try {
+    var pathname = '';
+    try { pathname = new URL(req.url, 'http://127.0.0.1:' + PORT).pathname; } catch (e) { pathname = ''; }
+    if (pathname !== '/live') { refuse(404, 'Not Found'); return; }
+    if (!localOnly(req)) { refuse(403, 'Forbidden'); return; }
+    var up = String(req.headers.upgrade || '').toLowerCase();
+    var keyHdr = req.headers['sec-websocket-key'];
+    var ver = String(req.headers['sec-websocket-version'] || '');
+    if (up !== 'websocket' || !keyHdr || ver !== '13') { refuse(400, 'Bad Request'); return; }
+    var conn = wsLib.accept(req, socket, head);
+    handleLiveConnection(conn);
+  } catch (e) {
+    refuse(400, 'Bad Request');
+  }
+}
+
 // ------------------------------------------------------------------ server
 
 var quitting = false;
@@ -237,7 +329,11 @@ var server = http.createServer(async function (req, res) {
     var method = req.method || 'GET';
 
     if (pathname === '/api/state' && method === 'GET') {
-      sendJson(res, 200, { ok: true, version: VERSION, platform: process.platform, host: os.hostname(), windows: sys.IS_WIN });
+      var aiInfo = aiStatus();
+      sendJson(res, 200, {
+        ok: true, version: VERSION, platform: process.platform, host: os.hostname(), windows: sys.IS_WIN,
+        ai: aiInfo.ok, aiReason: aiInfo.reason, aiModel: aiInfo.model, aiVoice: aiInfo.voice
+      });
       return;
     }
 
@@ -287,6 +383,8 @@ var server = http.createServer(async function (req, res) {
   }
 });
 
+server.on('upgrade', handleUpgrade);
+
 server.on('error', function (err) {
   if (err && err.code === 'EADDRINUSE') {
     console.log('JARVIS is already running at http://127.0.0.1:' + PORT + '/');
@@ -297,7 +395,91 @@ server.on('error', function (err) {
   }
 });
 
-server.listen(PORT, HOST, function () {
-  console.log('JARVIS PC ' + VERSION + ' is running at http://127.0.0.1:' + PORT + '/');
-  console.log('Press Ctrl+C or close this window to stop.');
-});
+// ------------------------------------------------------------------ proxy bootstrap + start
+
+function parseProxyServer(value) {
+  var v = String(value || '').trim();
+  if (!v) return '';
+  if (v.indexOf('=') >= 0) {
+    var map = {};
+    v.split(';').forEach(function (part) {
+      var i = part.indexOf('=');
+      if (i > 0) map[part.slice(0, i).trim().toLowerCase()] = part.slice(i + 1).trim();
+    });
+    v = map.https || map.http || map.socks || '';
+  }
+  if (!v) return '';
+  var m = /^(?:(https?|socks[45]?):\/\/)?([A-Za-z0-9.\-]+):(\d{1,5})$/.exec(v);
+  if (!m) return '';
+  if (m[1] && !/^https?$/i.test(m[1])) return '';
+  return 'http://' + m[2] + ':' + m[3];
+}
+
+function readSystemProxy() {
+  if (process.platform !== 'win32') return '';
+  try {
+    var out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { encoding: 'utf8', windowsHide: true, timeout: 4000 });
+    var en = /ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)/.exec(out);
+    if (!en || parseInt(en[1], 16) !== 1) return '';
+    var srv = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/.exec(out);
+    return srv ? parseProxyServer(srv[1]) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// Node only routes fetch/WebSocket through a proxy when the proxy env vars exist at process start.
+// If Windows has a system proxy enabled, re-launch this server once with those variables set.
+function bootstrapProxy(aiWanted) {
+  if (!aiWanted || process.platform !== 'win32') return false;
+  if (process.env.JARVIS_PROXY_CHILD === '1' || process.env.JARVIS_NO_PROXY_BOOTSTRAP === '1') return false;
+  if (process.env.NODE_USE_ENV_PROXY === '1' && (process.env.HTTPS_PROXY || process.env.https_proxy)) return false;
+  var proxy = readSystemProxy();
+  if (!proxy) return false;
+  var child;
+  try {
+    child = spawn(process.execPath, [process.argv[1]].concat(process.argv.slice(2)), {
+      env: Object.assign({}, process.env, {
+        NODE_USE_ENV_PROXY: '1',
+        HTTPS_PROXY: proxy,
+        HTTP_PROXY: proxy,
+        https_proxy: proxy,
+        http_proxy: proxy,
+        NO_PROXY: '127.0.0.1,localhost,::1',
+        JARVIS_PROXY_CHILD: '1'
+      }),
+      stdio: 'inherit',
+      windowsHide: false
+    });
+  } catch (e) {
+    return false;
+  }
+  // The launcher stays alive as a thin supervisor: the child inherits this console, so its logs
+  // remain visible and closing the window stops both. (A launcher that exits immediately would
+  // take the child down with it on some Windows setups.)
+  var exited = false;
+  child.once('error', function () {
+    if (!exited) { exited = true; listenNow(); }
+  });
+  child.once('exit', function (code, signal) {
+    if (exited) return;
+    exited = true;
+    if (code && code !== 0) console.error('JARVIS stopped unexpectedly (exit ' + code + ').');
+    process.exit(code || 0);
+  });
+  return true;
+}
+
+function listenNow() {
+  server.listen(PORT, HOST, function () {
+    var st = aiStatus();
+    console.log('JARVIS PC ' + VERSION + ' is running at http://127.0.0.1:' + PORT + '/');
+    if (st.ok) console.log('Gemini Live is enabled (model: ' + st.model + ', voice: ' + st.voice + ').');
+    else if (st.reason === 'old-node') console.log('Gemini key found, but Node.js ' + process.versions.node + ' has no built-in WebSocket; AI mode needs Node 22+. Running classic mode.');
+    else console.log('Gemini key not found; classic mode only. Save your key in ' + path.join(os.homedir(), '.jarvis', 'gemini.key') + ' to enable AI.');
+    console.log('Press Ctrl+C or close this window to stop.');
+  });
+}
+
+var bootCfg = live.loadConfig();
+if (!bootstrapProxy(!!bootCfg.key && typeof WebSocket === 'function')) listenNow();

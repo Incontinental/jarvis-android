@@ -1,12 +1,14 @@
 {
   "name": "jarvis-pc",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "JARVIS for Windows — local Persian voice assistant (no dependencies)",
+  "description": "JARVIS for Windows — local Persian voice assistant with Gemini Live AI (no dependencies)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }

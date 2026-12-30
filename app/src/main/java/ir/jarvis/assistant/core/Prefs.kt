@@ -22,6 +22,24 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("offline_only", false)
         set(v) = sp.edit().putBoolean("offline_only", v).apply()
 
+    /** Gemini Live AI mode: natural voice conversation through Google's Live API. */
+    var aiEnabled: Boolean
+        get() = sp.getBoolean("ai_enabled", false)
+        set(v) = sp.edit().putBoolean("ai_enabled", v).apply()
+
+    /** Gemini API key entered by the user in Settings (never shipped inside the APK). */
+    var geminiKey: String
+        get() = sp.getString("gemini_key", "") ?: ""
+        set(v) = sp.edit().putString("gemini_key", v.trim()).apply()
+
+    var aiModel: String
+        get() = LiveProtocol.normalizeModel(sp.getString("ai_model", LiveProtocol.DEFAULT_MODEL))
+        set(v) = sp.edit().putString("ai_model", LiveProtocol.normalizeModel(v)).apply()
+
+    var aiVoice: String
+        get() = LiveProtocol.normalizeVoice(sp.getString("ai_voice", LiveProtocol.DEFAULT_VOICE))
+        set(v) = sp.edit().putString("ai_voice", LiveProtocol.normalizeVoice(v)).apply()
+
     /** Use root (su) for toggles that Android hides from normal apps. */
     var useRoot: Boolean
         get() = sp.getBoolean("use_root", false)

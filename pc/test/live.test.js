@@ -1,0 +1,558 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const wsLib = require('../lib/ws');
+const live = require('../lib/live');
+
+const flush = (ms) => new Promise((r) => setTimeout(r, ms || 15));
+
+// ------------------------------------------------------------------ ws.js
+
+class FakeWS {
+  constructor(url) {
+    this.url = url;
+    this.sent = [];
+    this.listeners = {};
+    this.closed = false;
+    FakeWS.last = this;
+  }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  send(text) { this.sent.push(JSON.parse(text)); }
+  close() { this.closed = true; }
+  emit(type, ev) { (this.listeners[type] || []).forEach((fn) => fn(ev || {})); }
+  push(obj) { this.emit('message', { data: JSON.stringify(obj) }); }
+  pushRaw(data) { this.emit('message', { data: data }); }
+}
+
+test('ws: acceptKey matches the RFC 6455 example', () => {
+  assert.strictEqual(wsLib.acceptKey('dGhlIHNhbXBsZSBub25jZQ=='), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=');
+});
+
+test('ws: encodeFrame builds short, 16-bit and 64-bit length headers', () => {
+  const small = wsLib.encodeFrame(0x1, Buffer.from('hi'));
+  assert.strictEqual(small[0], 0x81);
+  assert.strictEqual(small[1], 2);
+  assert.strictEqual(small.subarray(2).toString(), 'hi');
+
+  const mid = wsLib.encodeFrame(0x2, Buffer.alloc(300));
+  assert.strictEqual(mid[0], 0x82);
+  assert.strictEqual(mid[1], 126);
+  assert.strictEqual(mid.readUInt16BE(2), 300);
+  assert.strictEqual(mid.length, 4 + 300);
+
+  const big = wsLib.encodeFrame(0x1, Buffer.alloc(70000));
+  assert.strictEqual(big[1], 127);
+  assert.strictEqual(Number(big.readBigUInt64BE(2)), 70000);
+  assert.strictEqual(big.length, 10 + 70000);
+});
+
+test('ws: FrameParser decodes masked frames, fragments and rejects unmasked frames', () => {
+  const frames = [];
+  const parser = new wsLib.FrameParser((fin, opcode, payload, masked, err) => frames.push({ fin, opcode, payload, masked, err }));
+  const masked = wsLib.encodeFrame(0x1, Buffer.from('سلام'), { mask: true });
+  assert.strictEqual(masked[1] & 0x80, 0x80);
+  parser.push(masked);
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].payload.toString('utf8'), 'سلام');
+
+  // fragmented text message: "hel" + "lo" (the parser reports raw frames; WsConnection reassembles)
+  const part1 = wsLib.encodeFrame(0x1, Buffer.from('hel'), { mask: true, fin: false });
+  const part2 = wsLib.encodeFrame(0x0, Buffer.from('lo'), { mask: true, fin: true });
+  // split bytes across chunk boundaries to exercise buffering
+  parser.push(part1.subarray(0, 3));
+  parser.push(Buffer.concat([part1.subarray(3), part2.subarray(0, 2)]));
+  parser.push(part2.subarray(2));
+  assert.strictEqual(frames.length, 3);
+  assert.strictEqual(frames[1].opcode, 0x1);
+  assert.strictEqual(frames[1].fin, false);
+  assert.strictEqual(frames[2].opcode, 0x0);
+  assert.strictEqual(frames[2].fin, true);
+  assert.strictEqual(frames[2].payload.toString('utf8'), 'lo');
+
+  // unmasked client frame is flagged masked=false; WsConnection rejects it (see next test)
+  const unmasked = wsLib.encodeFrame(0x1, Buffer.from('x'));
+  parser.push(unmasked);
+  assert.strictEqual(frames.length, 4);
+  assert.strictEqual(frames[3].masked, false);
+  assert.strictEqual(frames[3].payload.toString(), 'x');
+
+  // WsConnection closes when a client sends an unmasked frame
+  const { EventEmitter } = require('node:events');
+  class Sock extends EventEmitter {
+    constructor() { super(); this.writableLength = 0; this.destroyed = false; }
+    setNoDelay() {}
+    write() { return true; }
+    end() {}
+    destroy() {}
+  }
+  const conn = new wsLib.WsConnection(new Sock());
+  let got = 0;
+  conn.on('message', () => got++);
+  conn.parser.push(unmasked);
+  assert.strictEqual(got, 0, 'unmasked frames must not be delivered');
+  assert.strictEqual(conn.closed, true);
+});
+
+test('ws: WsConnection reassembles fragmented messages, answers pings and closes cleanly', () => {
+  const { EventEmitter } = require('node:events');
+  class FakeSocket extends EventEmitter {
+    constructor() { super(); this.chunks = []; this.destroyed = false; this.writableLength = 0; }
+    setNoDelay() {}
+    write(buf) { this.chunks.push(Buffer.from(buf)); return true; }
+    end() {}
+    destroy() { this.destroyed = true; }
+  }
+  const sock = new FakeSocket();
+  const conn = new wsLib.WsConnection(sock);
+  const messages = [];
+  let closes = 0;
+  conn.on('message', (data, isBinary) => messages.push({ data, isBinary }));
+  conn.on('close', () => { closes++; });
+
+  // "سلام" split into two fragments that arrive byte-by-byte across the boundary
+  const text = Buffer.from('سلام', 'utf8');
+  const f1 = wsLib.encodeFrame(0x1, text.subarray(0, 3), { mask: true, fin: false });
+  const f2 = wsLib.encodeFrame(0x0, text.subarray(3), { mask: true, fin: true });
+  conn.parser.push(Buffer.concat([f1, f2]));
+  assert.strictEqual(messages.length, 1);
+  assert.strictEqual(messages[0].data, 'سلام');
+  assert.strictEqual(messages[0].isBinary, false);
+
+  // binary message
+  conn.parser.push(wsLib.encodeFrame(0x2, Buffer.from([1, 2, 3]), { mask: true }));
+  assert.strictEqual(messages.length, 2);
+  assert.strictEqual(messages[1].isBinary, true);
+  assert.deepStrictEqual([...messages[1].data], [1, 2, 3]);
+
+  // ping -> pong frame with the same payload
+  sock.chunks.length = 0;
+  conn.parser.push(wsLib.encodeFrame(0x9, Buffer.from('p'), { mask: true }));
+  assert.strictEqual(sock.chunks.length, 1);
+  assert.strictEqual(sock.chunks[0][0], 0x8a); // FIN + pong
+  assert.strictEqual(sock.chunks[0].subarray(2).toString(), 'p');
+
+  // sendText produces an unmasked text frame
+  sock.chunks.length = 0;
+  assert.strictEqual(conn.sendText('ok'), true);
+  assert.strictEqual(sock.chunks[0][0], 0x81);
+  assert.strictEqual(sock.chunks[0].subarray(2).toString(), 'ok');
+
+  // close frame from the client closes the connection once
+  conn.parser.push(wsLib.encodeFrame(0x8, Buffer.from([0x03, 0xe8]), { mask: true }));
+  assert.strictEqual(conn.closed, true);
+  assert.strictEqual(closes, 1);
+
+  // after close, further frames are ignored
+  conn.parser.push(wsLib.encodeFrame(0x1, Buffer.from('late'), { mask: true }));
+  assert.strictEqual(messages.length, 2);
+});
+
+test('ws: FrameParser enforces the payload limit', () => {
+  const frames = [];
+  const parser = new wsLib.FrameParser((fin, opcode, payload, masked, err) => frames.push({ err }), 32);
+  const fakeHeader = Buffer.alloc(10);
+  fakeHeader[0] = 0x81; fakeHeader[1] = 127; fakeHeader.writeBigUInt64BE(BigInt(1000), 2);
+  parser.push(fakeHeader);
+  assert.strictEqual(parser.failed, true);
+  assert.ok(frames[0].err);
+});
+
+// ------------------------------------------------------------------ config
+
+test('live: sanitizeKey strips whitespace/quotes and rejects junk', () => {
+  assert.strictEqual(live.sanitizeKey('  "AQ.abc1234567890abcdef"  \n'), 'AQ.abc1234567890abcdef');
+  assert.strictEqual(live.sanitizeKey('FIRSTLINE-1234567890abcdef\nsecond line'), 'FIRSTLINE-1234567890abcdef');
+  assert.strictEqual(live.sanitizeKey('short'), '');
+  assert.strictEqual(live.sanitizeKey('has space inside 1234567890'), '');
+  assert.strictEqual(live.sanitizeKey(null), '');
+});
+
+test('live: normalizeModel / normalizeVoice', () => {
+  assert.strictEqual(live.normalizeModel(''), live.DEFAULT_MODEL);
+  assert.strictEqual(live.normalizeModel('gemini-3.1-flash-live-preview'), 'models/gemini-3.1-flash-live-preview');
+  assert.strictEqual(live.normalizeModel('models/gemini-4-live'), 'models/gemini-4-live');
+  assert.strictEqual(live.normalizeModel('bad model!'), live.DEFAULT_MODEL);
+  assert.strictEqual(live.normalizeVoice('kore'), 'Kore');
+  assert.strictEqual(live.normalizeVoice('nope'), live.DEFAULT_VOICE);
+});
+
+test('live: loadConfig prefers env, then ~/.jarvis/gemini.key, then app dir', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-live-'));
+  const home = path.join(tmp, 'home');
+  const app = path.join(tmp, 'app');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(app, { recursive: true });
+
+  // nothing anywhere
+  let cfg = live.loadConfig({ env: {}, homeDir: home, appDir: app });
+  assert.strictEqual(cfg.key, '');
+  assert.strictEqual(cfg.hasKey, false);
+  assert.strictEqual(cfg.model, live.DEFAULT_MODEL);
+  assert.strictEqual(cfg.voice, live.DEFAULT_VOICE);
+
+  // app dir key
+  fs.writeFileSync(path.join(app, 'gemini.key'), 'APPKEY-1234567890abcdef\n');
+  cfg = live.loadConfig({ env: {}, homeDir: home, appDir: app });
+  assert.strictEqual(cfg.source, 'app-file');
+  assert.strictEqual(cfg.key, 'APPKEY-1234567890abcdef');
+
+  // user key wins over app key
+  fs.writeFileSync(path.join(home, 'gemini.key'), 'USERKEY-1234567890abcdef\n');
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ model: 'gemini-4-live', voice: 'kore' }));
+  cfg = live.loadConfig({ env: {}, homeDir: home, appDir: app });
+  assert.strictEqual(cfg.source, 'user-file');
+  assert.strictEqual(cfg.key, 'USERKEY-1234567890abcdef');
+  assert.strictEqual(cfg.model, 'models/gemini-4-live');
+  assert.strictEqual(cfg.voice, 'Kore');
+
+  // env wins over everything
+  cfg = live.loadConfig({ env: { GEMINI_API_KEY: 'ENVKEY-1234567890abcdef' }, homeDir: home, appDir: app });
+  assert.strictEqual(cfg.source, 'env');
+  assert.strictEqual(cfg.key, 'ENVKEY-1234567890abcdef');
+
+  // broken config.json is ignored
+  fs.writeFileSync(path.join(home, 'config.json'), '{not json');
+  cfg = live.loadConfig({ env: {}, homeDir: home, appDir: app });
+  assert.strictEqual(cfg.model, live.DEFAULT_MODEL);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('live: buildSetup requests Persian audio, manual VAD, transcriptions and run_command', () => {
+  const setup = live.buildSetup({ model: 'models/gemini-3.8-live', voice: 'Puck' });
+  assert.strictEqual(setup.model, 'models/gemini-3.8-live');
+  assert.deepStrictEqual(setup.generationConfig.responseModalities, ['AUDIO']);
+  assert.strictEqual(setup.generationConfig.speechConfig.languageCode, 'fa-IR');
+  assert.strictEqual(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Puck');
+  assert.strictEqual(setup.realtimeInputConfig.automaticActivityDetection.disabled, true);
+  assert.deepStrictEqual(setup.inputAudioTranscription, {});
+  assert.deepStrictEqual(setup.outputAudioTranscription, {});
+  const decl = setup.tools[0].functionDeclarations[0];
+  assert.strictEqual(decl.name, 'run_command');
+  assert.deepStrictEqual(decl.parameters.required, ['command']);
+  const prompt = setup.systemInstruction.parts[0].text;
+  assert.match(prompt, /جارویس/);
+  assert.match(prompt, /run_command/);
+  assert.match(prompt, /فقط یک دستور/);
+});
+
+test('live: classifyError maps quota/auth/model errors', () => {
+  assert.strictEqual(live.classifyError({ code: 429, status: 'RESOURCE_EXHAUSTED' }), 'quota');
+  assert.strictEqual(live.classifyError({ code: 403, status: 'PERMISSION_DENIED' }), 'auth');
+  assert.strictEqual(live.classifyError({ message: 'API key not valid' }), 'auth');
+  assert.strictEqual(live.classifyError({ code: 404, status: 'NOT_FOUND' }), 'model');
+  assert.strictEqual(live.classifyError({ code: 500, status: 'INTERNAL' }), 'api');
+});
+
+// ------------------------------------------------------------------ bridge
+
+function makeBridge(opts) {
+  opts = opts || {};
+  const events = [];
+  const calls = [];
+  const config = { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' };
+  const bridge = live.createBridge({
+    config: config,
+    execute: async (cmd) => {
+      calls.push(cmd);
+      return opts.execute ? opts.execute(cmd) : { ok: true, reply: 'انجام شد: ' + cmd, plan: 'time' };
+    },
+    send: (e) => events.push(e),
+    onClose: () => { events.push({ type: 'local-close' }); },
+    WebSocketImpl: FakeWS
+  });
+  return { bridge, events, calls, config };
+}
+
+test('bridge: opens the Live socket with the key, sends setup and relays audio/turnComplete', async () => {
+  const { bridge, events, config } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  assert.match(ws.url, /^wss:\/\/generativelanguage\.googleapis\.com\/ws\/google\.ai\.generativelanguage\.v1beta\.GenerativeService\.BidiGenerateContent\?key=TESTKEY-1234567890abcdef$/);
+
+  ws.emit('open');
+  assert.strictEqual(ws.sent.length, 1);
+  assert.strictEqual(ws.sent[0].setup.model, config.model);
+
+  ws.push({ setupComplete: {} });
+  await flush();
+  assert.deepStrictEqual(events[0], { type: 'ready', model: config.model, voice: config.voice });
+
+  // binary upstream messages also arrive as JSON text
+  ws.pushRaw(Buffer.from(JSON.stringify({ serverContent: { inputTranscription: { text: 'جارویس' } } })));
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] } } });
+  ws.push({ serverContent: { outputTranscription: { text: 'بله؟' }, turnComplete: true } });
+  await flush();
+
+  assert.ok(events.some((e) => e.type === 'userText' && e.text === 'جارویس'));
+  assert.ok(events.some((e) => e.type === 'audio' && e.data === 'QUJD' && /24000/.test(e.mime)));
+  assert.ok(events.some((e) => e.type === 'assistantText' && e.text === 'بله؟'));
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('bridge: tool call runs the real executor locally and returns the result', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس ساعت چنده' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 'call_1' }] } });
+  ws.push({ serverContent: { turnComplete: true } }); // arrives with/right after the tool call
+  await flush(40);
+
+  assert.deepStrictEqual(calls, ['ساعت چنده']);
+  assert.ok(events.some((e) => e.type === 'tool' && e.phase === 'start' && e.command === 'ساعت چنده'));
+  assert.ok(events.some((e) => e.type === 'tool' && e.phase === 'done' && e.ok === true && e.reply === 'انجام شد: ساعت چنده'));
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.ok(resp, 'toolResponse was sent upstream');
+  assert.strictEqual(resp.toolResponse.functionResponses[0].id, 'call_1');
+  assert.strictEqual(resp.toolResponse.functionResponses[0].name, 'run_command');
+  assert.strictEqual(resp.toolResponse.functionResponses[0].response.result, 'انجام شد: ساعت چنده');
+  // the turnComplete of the tool-calling turn must not be reported as the end of the answer
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 0);
+
+  // a late turnComplete before any model output is still suppressed
+  ws.push({ serverContent: { turnComplete: true } });
+  await flush();
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 0);
+
+  // the real answer: audio + turnComplete
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush();
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('bridge: sequential tool calls in one turn each get a response', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 'a' }] } });
+  await flush(30);
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'صدا رو کم کن' }, id: 'b' }] } });
+  await flush(30);
+  ws.push({ serverContent: { turnComplete: true } });
+  ws.push({ serverContent: { outputTranscription: { text: 'باشه' }, turnComplete: true } });
+  await flush();
+
+  assert.deepStrictEqual(calls, ['ساعت چنده', 'صدا رو کم کن']);
+  const responses = ws.sent.filter((m) => m.toolResponse).map((m) => m.toolResponse.functionResponses[0].id);
+  assert.deepStrictEqual(responses, ['a', 'b']);
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('bridge: unknown function names are answered without execution', async () => {
+  const { bridge, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'rm_rf', args: {}, id: 'x' }] } });
+  await flush(30);
+  assert.deepStrictEqual(calls, []);
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.ok(/تعریف نشده/.test(resp.toolResponse.functionResponses[0].response.result));
+});
+
+test('bridge: client audio/activity/text messages are forwarded with the right shape', async () => {
+  const { bridge } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+
+  // before setupComplete every realtime message is dropped
+  bridge.handleClient(JSON.stringify({ type: 'audio', data: 'QUJD' }));
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  bridge.handleClient(JSON.stringify({ type: 'text', text: 'سلام' }));
+  assert.strictEqual(ws.sent.length, 1); // only setup
+
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  bridge.handleClient(JSON.stringify({ type: 'audio', data: 'QUJD' }));
+  bridge.handleClient(JSON.stringify({ type: 'activityEnd' }));
+  bridge.handleClient(JSON.stringify({ type: 'text', text: '  ساعت چنده  ' }));
+  // junk is ignored
+  bridge.handleClient('not json');
+  bridge.handleClient(JSON.stringify({ type: 'audio', data: '<script>' }));
+  bridge.handleClient(JSON.stringify({ type: 'audio', data: 12345 }));
+  bridge.handleClient(JSON.stringify({ type: 'nope' }));
+
+  const afterSetup = ws.sent.slice(1);
+  assert.deepStrictEqual(afterSetup[0], { realtimeInput: { activityStart: {} } });
+  assert.deepStrictEqual(afterSetup[1], { realtimeInput: { audio: { data: 'QUJD', mimeType: 'audio/pcm;rate=16000' } } });
+  assert.deepStrictEqual(afterSetup[2], { realtimeInput: { activityEnd: {} } });
+  assert.deepStrictEqual(afterSetup[3], { clientContent: { turns: [{ role: 'user', parts: [{ text: 'ساعت چنده' }] }], turnComplete: true } });
+  assert.strictEqual(afterSetup.length, 4);
+});
+
+test('bridge: upstream errors are classified and the local socket is closed', async () => {
+  const { bridge, events } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  ws.push({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'quota exceeded for TESTKEY-1234567890abcdef' } });
+  await flush();
+  const err = events.find((e) => e.type === 'error');
+  assert.ok(err);
+  assert.strictEqual(err.code, 'quota');
+  assert.ok(!JSON.stringify(events).includes('TESTKEY-1234567890abcdef'), 'the key must never leak to the browser');
+  ws.emit('close', { code: 1011, reason: '' });
+  await flush();
+  assert.ok(events.some((e) => e.type === 'local-close'));
+});
+
+test('bridge: closing before setupComplete without an error is reported as a network error', async () => {
+  const { bridge, events } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.emit('close', { code: 1006, reason: '' });
+  await flush();
+  const err = events.find((e) => e.type === 'error');
+  assert.ok(err);
+  assert.strictEqual(err.code, 'network');
+  assert.ok(events.some((e) => e.type === 'local-close'));
+});
+
+test('bridge: a clean close after ready is reported as closed (so the UI can reconnect)', async () => {
+  const { bridge, events } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  ws.push({ goAway: { timeLeft: '5s' } });
+  await flush();
+  assert.ok(events.some((e) => e.type === 'reconnecting'));
+  ws.emit('close', { code: 1000, reason: 'done' });
+  await flush();
+  assert.ok(events.some((e) => e.type === 'closed' && e.code === 1000));
+  assert.ok(!events.some((e) => e.type === 'error'));
+});
+
+test('bridge: missing key or missing WebSocket fails cleanly', async () => {
+  const events = [];
+  const b1 = live.createBridge({ config: { key: '', model: 'models/gemini-3.8-live' }, send: (e) => events.push(e), WebSocketImpl: FakeWS });
+  b1.start();
+  assert.strictEqual(events.find((e) => e.type === 'error').code, 'no-key');
+
+  const events2 = [];
+  const b2 = live.createBridge({ config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live' }, send: (e) => events2.push(e), WebSocketImpl: null });
+  // simulate an old Node where global WebSocket is missing
+  const saved = global.WebSocket;
+  try {
+    global.WebSocket = undefined;
+    b2.start();
+  } finally {
+    global.WebSocket = saved;
+  }
+  assert.strictEqual(events2.find((e) => e.type === 'error').code, 'no-websocket');
+});
+
+test('bridge: execute() exceptions and empty commands are handled', async () => {
+  const { bridge, events } = makeBridge({ execute: async () => { throw new Error('boom'); } });
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس کروم رو باز کن' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'کروم رو باز کن' }, id: 'e1' }] } });
+  await flush(40);
+  const done = events.find((e) => e.type === 'tool' && e.phase === 'done');
+  assert.ok(done && done.ok === false);
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.ok(resp.toolResponse.functionResponses[0].response.result.length > 0);
+});
+
+// ------------------------------------------------------------------ wake-word gate
+
+test('wake: wakeAddressed recognises Persian and Latin spellings', () => {
+  for (const t of ['جارویس', 'جارویس، ساعت چنده؟', 'Jarvis open chrome', 'Jorvis ساعت چند', 'hey جارویس', 'چارویس', 'jarvis', 'JARVIS']) {
+    assert.strictEqual(live.wakeAddressed(t), true, 'expected addressed: ' + t);
+  }
+  for (const t of ['امروز هوا خیلی خوبه، نه؟', 'ساعت چنده', '', null, undefined, 'سلام خوبی', 'open the window']) {
+    assert.strictEqual(live.wakeAddressed(t), false, 'expected ignored: ' + t);
+  }
+});
+
+test('wake: speech without the name is ignored: no audio, no text, no execution, but turn closes', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'صدا رو کم کن' }, id: 'g1' }] } });
+  ws.push({ serverContent: { outputTranscription: { text: 'آره واقعاً' }, turnComplete: true } });
+  await flush(700);
+
+  assert.deepStrictEqual(calls, [], 'no tool may run without the wake word');
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0);
+  assert.strictEqual(events.filter((e) => e.type === 'assistantText').length, 0);
+  assert.ok(events.some((e) => e.type === 'userText' && e.text === 'امروز هوا خیلی خوبه، نه؟'), 'heard text is still shown');
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1, 'the turn must still be closed for the UI');
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.ok(resp, 'a silent refusal is sent instead of the tool result');
+  assert.strictEqual(resp.toolResponse.functionResponses[0].id, 'g1');
+
+  // the next, addressed turn still works
+  events.length = 0;
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس ساعت چنده' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 'g2' }] } });
+  await flush(60);
+  assert.deepStrictEqual(calls, ['ساعت چنده']);
+});
+
+test('wake: a tool call that arrives before the transcript waits briefly and then runs when addressed', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { inputTranscription: { text: 'جار' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 'h1' }] } });
+  await flush(30);
+  assert.deepStrictEqual(calls, [], 'held until the decision');
+  // the rest of the name arrives as the next transcription fragment
+  ws.push({ serverContent: { inputTranscription: { text: 'ویس ساعت چنده' } } });
+  await flush(60);
+  assert.deepStrictEqual(calls, ['ساعت چنده']);
+  assert.ok(events.some((e) => e.type === 'tool' && e.phase === 'done'));
+});
+
+test('wake: typed text is always treated as addressed', async () => {
+  const { bridge, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  bridge.handleClient(JSON.stringify({ type: 'text', text: 'ساعت چنده' }));
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 't1' }] } });
+  await flush(60);
+  assert.deepStrictEqual(calls, ['ساعت چنده']);
+});

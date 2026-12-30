@@ -1,0 +1,4 @@
+gemini.key
+config.local.json
+*.key
+node_modules/
