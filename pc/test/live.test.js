@@ -485,10 +485,11 @@ test('bridge: execute() exceptions and empty commands are handled', async () => 
 // ------------------------------------------------------------------ wake-word gate
 
 test('wake: wakeAddressed recognises Persian and Latin spellings', () => {
-  for (const t of ['جارویس', 'جارویس، ساعت چنده؟', 'Jarvis open chrome', 'Jorvis ساعت چند', 'hey جارویس', 'چارویس', 'jarvis', 'JARVIS']) {
+  for (const t of ['جارویس', 'جارویس، ساعت چنده؟', 'Jarvis open chrome', 'Jorvis ساعت چند', 'hey جارویس', 'چارویس', 'jarvis', 'JARVIS',
+    'جارویس', 'جرویس', 'جاروس', 'جاریس', 'جویس', 'چرویس', 'جاربيس', 'جرويس', 'جر ويس', 'Jorvi', 'Jorvi ساعت چند؟', 'Jarwis', 'Jarvez', 'Jervis', 'Garvis', 'Charvis', 'JAR VIS']) {
     assert.strictEqual(live.wakeAddressed(t), true, 'expected addressed: ' + t);
   }
-  for (const t of ['امروز هوا خیلی خوبه، نه؟', 'ساعت چنده', '', null, undefined, 'سلام خوبی', 'open the window']) {
+  for (const t of ['امروز هوا خیلی خوبه، نه؟', 'ساعت چنده', '', null, undefined, 'سلام خوبی', 'open the window', 'جرس', 'جاری', 'چرا', 'جواد', 'give me the file', 'jar', 'java']) {
     assert.strictEqual(live.wakeAddressed(t), false, 'expected ignored: ' + t);
   }
 });
@@ -781,4 +782,122 @@ test('typed text: the grace window is short and does not open the mic gate for l
   await flush(150);
   assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0);
   assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+// ------------------------------------------------------------------ Persian speech: pauses, late transcripts
+
+test('wake carry: «جارویس» in one mic segment and the request in the next are answered', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  // first segment: only the name, transcribed without the final letter
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'Jorvi' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(80);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'the name alone is addressed');
+
+  // the user pauses; the mic closes the segment and opens a new one for the request
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'ساعت چنده' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(80);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'the request after the name is answered');
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+
+  // a tool call in the follow-up segment runs too
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'صدا رو کم کن' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'صدا رو کم کن' }, id: 'wc1' }] } });
+  await flush(60);
+  assert.deepStrictEqual(calls, ['صدا رو کم کن']);
+});
+
+test('wake carry: the window expires and later speech without the name is ignored again', async () => {
+  const events = [];
+  const calls = [];
+  const bridge = live.createBridge({
+    config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' },
+    execute: async (cmd) => { calls.push(cmd); return { ok: true, reply: 'ok', plan: 'time' }; },
+    send: (e) => events.push(e),
+    wakeHoldMs: 40,
+    wakeCarryMs: 70,
+    WebSocketImpl: FakeWS
+  });
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(25);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1);
+
+  await flush(120); // the carry window is over
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(150);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0);
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('wake hold: model audio waits while no transcript exists yet, then a late «جارویس» lets it through', async () => {
+  const events = [];
+  const bridge = live.createBridge({
+    config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' },
+    execute: async () => ({ ok: true, reply: 'ok', plan: 'time' }),
+    send: (e) => events.push(e),
+    wakeHoldMs: 40,
+    wakeHoldNoTextMs: 500,
+    WebSocketImpl: FakeWS
+  });
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] } } });
+  ws.push({ serverContent: { turnComplete: true } });
+  await flush(130); // past the normal hold, still inside the no-transcript wait
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'still held: no transcript yet');
+
+  ws.push({ serverContent: { inputTranscription: { text: 'Jorvis ساعت چنده' } } });
+  await flush(30);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1);
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('wake hold: when no transcript ever arrives the turn is dropped after the extra wait', async () => {
+  const events = [];
+  const bridge = live.createBridge({
+    config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' },
+    execute: async () => ({ ok: true, reply: 'ok', plan: 'time' }),
+    send: (e) => events.push(e),
+    wakeHoldMs: 40,
+    wakeHoldNoTextMs: 180,
+    WebSocketImpl: FakeWS
+  });
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(100);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'held before the transcript');
+  await flush(260);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'dropped: never addressed');
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1, 'the turn still closes');
 });

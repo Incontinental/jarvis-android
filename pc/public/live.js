@@ -92,7 +92,7 @@
     var gate = {
       preRoll: 3,           // 3 x 64 ms of audio sent before speech is detected
       startFrames: 2,       // ~128 ms above threshold to open the mic
-      endFrames: 11,        // ~700 ms below threshold to close it
+      endFrames: 13,        // ~830 ms below threshold to close it (a short pause inside a request is not a new turn)
       minThr: 0.011,
       maxThr: 0.06,
       noiseMult: 2.6

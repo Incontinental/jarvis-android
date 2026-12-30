@@ -100,6 +100,8 @@ test('info and chat', () => {
   assert.equal(parse('ساعت رو بگو').type, 'time');
   assert.equal(parse('امروز چندمه').type, 'date');
   assert.equal(parse('تاریخ امروز').type, 'date');
+  assert.equal(parse('تاریخ شمسی').type, 'date');
+  assert.equal(parse('تاریخ خورشیدی').type, 'date');
   assert.equal(parse('شارژ باتری چقدره').type, 'battery');
   assert.equal(parse('چی بلدی').type, 'help');
   assert.equal(parse('کمک').type, 'help');

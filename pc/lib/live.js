@@ -18,10 +18,10 @@ const TOOL_WINDOW_MS = 10000;
 const TOOL_MAX_PER_WINDOW = 8;
 
 const SYSTEM_PROMPT = [
-  'تو «جارویس» هستی؛ یک ایجنت (عامل) هوشمند و دستیار صوتی فارسی روی کامپیوتر ویندوز کاربر. همیشه فارسی، کوتاه، محاوره‌ای و دوستانه جواب بده؛ جواب‌ها معمولاً یک یا دو جمله باشه.',
+  'تو «جارویس» هستی؛ یک ایجنت (عامل) هوشمند و دستیار صوتی فارسی روی کامپیوتر ویندوز کاربر. همیشه فارسی، کوتاه، محاوره‌ای و دوستانه جواب بده؛ جواب‌ها معمولاً یک یا دو جمله باشه. زبان جوابت همیشه فارسیه: حتی اگه کاربر انگلیسی یا زبون دیگه‌ای حرف زد، یا صداش ناواضح بود، فقط فارسی جواب بده؛ هرگز انگلیسی، عربی، اسپانیایی یا هیچ زبان دیگه‌ای حرف نزن.',
   '',
   'قوانین مهم:',
-  '۱. برای حرف‌های صوتی فقط وقتی جواب بده که کاربر در همین جمله تو را با نام «جارویس» (یا تلفظ مشابه مثل Jarvis / Jorvis) صدا زده باشه؛ مگر اینکه در پیام سیستمی بهت گفته باشه «حالت گفتگوی آزاد» روشنه. اگر نام «جارویس» در حرف صوتی کاربر نبود و حالت آزاد هم خاموش بود، هرگز جواب نده، هیچ تابعی صدا نزن و هیچ صدا یا متنی تولید نکن. پیام‌های بی‌ربط یا صحبت دیگران هم باید کاملاً بی‌جواب بمونن. اما پیامی که به صورت متن تایپ‌شده به دستت می‌رسه همیشه مستقیم از طرف کاربر و خطاب به توست؛ به اون جواب بده و انجامش بده، حتی اگه کلمهٔ «جارویس» توش نباشه.',
+  '۱. برای حرف‌های صوتی فقط وقتی جواب بده که کاربر تو را با نام «جارویس» (یا تلفظ مشابه مثل Jarvis / Jorvis / جرویس / جاروس) صدا زده باشه؛ مگر اینکه در پیام سیستمی بهت گفته باشه «حالت گفتگوی آزاد» روشنه. اگر نام «جارویس» در حرف صوتی کاربر نبود و حالت آزاد هم خاموش بود، هرگز جواب نده، هیچ تابعی صدا نزن و هیچ صدا یا متنی تولید نکن. پیام‌های بی‌ربط یا صحبت دیگران هم باید کاملاً بی‌جواب بمونن. اما پیامی که به صورت متن تایپ‌شده به دستت می‌رسه همیشه مستقیم از طرف کاربر و خطاب به توست؛ به اون جواب بده و انجامش بده، حتی اگه کلمهٔ «جارویس» توش نباشه.',
   '۲. تو یک ایجنت هستی: هر کاری که کاربر خواست رو خودت انجام بده، نه فقط کارهای ثابت. برای کارهای رایج کامپیوتر اول از run_command استفاده کن: باز کردن برنامه یا سایت، جستجوی گوگل، کم/زیاد/بی‌صدا کردن صدا، کنترل پخش موسیقی، اسکرین‌شات، قفل صفحه، نمایش دسکتاپ، خاموشی، ری‌استارت، خواب، لغو خاموشی، ساعت، تاریخ شمسی، شارژ باتری، راهنما. برای ساعت، تاریخ، شارژ باتری و وضعیت صدا حتی اگر فکر می‌کنی می‌دونی، اول باید run_command صدا بزنی و بعد از نتیجه جواب بدی؛ هرگز از حافظه یا حدس جواب نده.',
   '۳. اگه run_command کار خواسته‌شده رو نشناخت یا کار جزو لیست ثابت نبود، خودت با ابزارهای ایجنت انجامش بده: run_powershell برای دستورهای PowerShell (دیدن و مدیریت فایل‌ها، اطلاعات سیستم، باز کردن برنامه یا فایل، تنظیمات ویندوز، نصب یا حذف برنامه و هر کار دیگه)، type_text برای تایپ کردن متن در پنجرهٔ فعال، press_keys برای زدن کلید یا ترکیب کلید، web_fetch برای خوندن متن یک صفحهٔ وب. برای کارهای چندمرحله‌ای مرحله‌به‌مرحله جلو برو و بعد از هر مرحله نتیجه رو ببین.',
   '۴. در هر فراخوانی run_command فقط یک دستور کوتاه و واحد بفرست. اگر کاربر دو کار خواست، دو بار جداگانه run_command صدا بزن. کلمهٔ «جارویس» را از متن دستور حذف کن؛ مثلاً برای «جارویس ساعت چنده؟» فقط «ساعت چنده» را بفرست.',
@@ -214,12 +214,27 @@ function faNum(n) {
 
 // ------------------------------------------------------------------ wake-word gate
 
-// Google's speech-to-text may write the name in Persian or Latin letters; accept the common spellings.
-const WAKE_RE = /(?:ج\s*ا\s*ر\s*[وویي]\s*[یي]?\s*ی?\s*س|چار?\s*و\s*ی\s*س|جرویس|جاروس|جاریس|جرایس|جویس|j\s*[ao]\s*r?\s*v\s*[iy]\s*s|j\s*[ao]\s*r?\s*w\s*[iy]\s*s|gar\s*vis|jar\s*viz)/i;
+// Speech-to-text may write the name in Persian or Latin letters, with Arabic yeh/kaf, ZWNJ, spaces,
+// diacritics or a missing final «س» («Jorvi»). Normalise the letters first, then accept the common spellings.
+function normalizeSpeech(text) {
+  return String(text == null ? '' : text)
+    .normalize('NFKC')
+    .replace(/[\u064A\u0649\u0626]/g, '\u06CC')   // ي ى ئ → ی
+    .replace(/\u0643/g, '\u06A9')                  // ك → ک
+    .replace(/[\u0623\u0625\u0622]/g, '\u0627')    // أ إ آ → ا
+    .replace(/\u0629/g, '\u0647')                  // ة → ه
+    .replace(/\u0624/g, '\u0648')                  // ؤ → و
+    .replace(/[\u064B-\u0652\u0640]/g, '')         // diacritics and tatweel
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u00A0]/g, ' ') // ZWNJ and bidi marks → space
+    .toLowerCase();
+}
+
+// Persian: جارویس (with ZWNJ too) / جرویس / جاروس / جاریس / جویس / چارویس / جاربیس … (but «جرس» = bell is NOT one)
+// Latin: Jarvis / Jorvis / Jorvi / Jervis / Jarwis / Jarviz / Garvis / Charvis …
+const WAKE_RE = /(?:[جچ]\s*ا?\s*ر\s*(?:[وی]\s*){1,3}س|[جچ]\s*و\s*ی\s*ی?\s*س|[جچ]\s*ا?\s*ر\s*ب\s*ی?\s*س|[jg]\s*[aeo]?\s*r\s*[vw]\s*[iye]\s*[sz]?|(?:ch|sh)\s*[aeo]\s*r\s*[vw]\s*[iye]\s*[sz]?)/;
 
 function wakeAddressed(text) {
-  const t = String(text || '').normalize('NFKC');
-  return WAKE_RE.test(t);
+  return WAKE_RE.test(normalizeSpeech(text));
 }
 
 function bridgeInternals() {}
@@ -253,10 +268,18 @@ function createBridge(opts) {
   // After a typed message the reply is expected within seconds. A mic activityStart picked up in that
   // window (noise, the user's own voice, a fake mic) must not cancel the answer to what was just typed.
   let typedGraceUntil = 0;
+  // After «جارویس» is heard, a short window stays open so a pause between the name and the request
+  // (the mic VAD splits «جارویس» … «ساعت چنده؟» into two parts) does not lose the wake word.
+  let wakeCarryUntil = 0;
   let turnState = 'unknown'; // 'unknown' | 'addressed' | 'ignored'
   let holdTimer = null;
   let held = [];
+  let holdSince = 0;
   const WAKE_HOLD_MS = (opts && typeof opts.wakeHoldMs === 'number') ? opts.wakeHoldMs : 450;
+  const WAKE_CARRY_MS = (opts && typeof opts.wakeCarryMs === 'number') ? opts.wakeCarryMs : 12000;
+  // The model can start answering before the first transcript fragment arrives; when nothing has been
+  // transcribed yet, hold a bit longer so a late «جارویس» is not dropped.
+  const WAKE_HOLD_NO_TEXT_MS = (opts && typeof opts.wakeHoldNoTextMs === 'number') ? opts.wakeHoldNoTextMs : 1800;
 
   function resetTurn() {
     turnUser = '';
@@ -276,7 +299,7 @@ function createBridge(opts) {
   }
 
   function addressedNow() {
-    return turnTyped || freeMode || wakeAddressed(turnUser) || Date.now() < typedGraceUntil;
+    return turnTyped || freeMode || wakeAddressed(turnUser) || Date.now() < wakeCarryUntil || Date.now() < typedGraceUntil;
   }
 
   // Called when the hold timer expires or the decision is forced (e.g. end of turn).
@@ -289,11 +312,23 @@ function createBridge(opts) {
   // Run an upstream model-output step now (if the turn is decided) or hold it until the transcript arrives.
   function holdOrRun(fn) {
     if (turnState !== 'unknown') { fn(); return; }
+    if (!held.length) holdSince = Date.now();
     held.push(fn);
-    if (!holdTimer) {
-      holdTimer = setTimeout(function () { holdTimer = null; settleDecision(); }, WAKE_HOLD_MS);
-      if (holdTimer.unref) holdTimer.unref();
-    }
+    if (!holdTimer) scheduleHold();
+  }
+
+  function scheduleHold() {
+    holdTimer = setTimeout(function () {
+      holdTimer = null;
+      if (turnState !== 'unknown') return;
+      if (!addressedNow() && turnUser === '' && Date.now() - holdSince < WAKE_HOLD_NO_TEXT_MS) {
+        // the model already reacted but no transcript fragment has arrived yet: wait a bit more
+        scheduleHold();
+        return;
+      }
+      settleDecision();
+    }, WAKE_HOLD_MS);
+    if (holdTimer.unref) holdTimer.unref();
   }
 
   function scrub(s) {
@@ -363,6 +398,7 @@ function createBridge(opts) {
       turnUser += it;
       emit({ type: 'userText', text: it });
       // the name can show up in any fragment, so re-check on every one
+      if (wakeAddressed(turnUser)) wakeCarryUntil = Date.now() + WAKE_CARRY_MS;
       if (turnState === 'unknown' && addressedNow()) {
         turnState = 'addressed';
         flushHeld();
