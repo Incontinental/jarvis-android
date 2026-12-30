@@ -556,3 +556,229 @@ test('wake: typed text is always treated as addressed', async () => {
   await flush(60);
   assert.deepStrictEqual(calls, ['ساعت چنده']);
 });
+
+// ------------------------------------------------------------------ agent tools + free chat
+
+function makeAgentBridge() {
+  const events = [];
+  const calls = [];
+  const toolCalls = [];
+  const config = { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' };
+  const bridge = live.createBridge({
+    config: config,
+    execute: async (cmd) => { calls.push(cmd); return { ok: true, reply: 'انجام شد: ' + cmd, plan: 'time' }; },
+    runTool: async (name, args) => { toolCalls.push({ name: name, args: args }); return { ok: true, reply: name + ' ok', plan: 'agent' }; },
+    send: (e) => events.push(e),
+    onClose: () => { events.push({ type: 'local-close' }); },
+    WebSocketImpl: FakeWS
+  });
+  return { bridge, events, calls, toolCalls };
+}
+
+test('live: buildSetup exposes the agent tools after run_command', () => {
+  const setup = live.buildSetup({ model: 'models/gemini-3.8-live', voice: 'Puck' });
+  const decls = setup.tools[0].functionDeclarations;
+  assert.deepStrictEqual(decls.map((d) => d.name), ['run_command', 'run_powershell', 'type_text', 'press_keys', 'web_fetch']);
+  for (const n of ['run_powershell', 'type_text', 'press_keys', 'web_fetch']) {
+    const d = decls.find((x) => x.name === n);
+    assert.ok(d && d.parameters && d.parameters.type === 'OBJECT' && d.parameters.required.length === 1, n + ' needs one required argument');
+    assert.strictEqual(d.parameters.properties[d.parameters.required[0]].type, 'STRING');
+  }
+  assert.match(live.SYSTEM_PROMPT, /ایجنت/);
+  assert.match(live.SYSTEM_PROMPT, /run_powershell/);
+  assert.match(live.SYSTEM_PROMPT, /type_text/);
+  assert.match(live.SYSTEM_PROMPT, /press_keys/);
+  assert.match(live.SYSTEM_PROMPT, /web_fetch/);
+  assert.match(live.SYSTEM_PROMPT, /خطرناک/);
+});
+
+test('bridge: agent tools go to runTool while run_command keeps using execute', async () => {
+  const { bridge, events, calls, toolCalls } = makeAgentBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس پوشهٔ دانلود رو باز کن' } } });
+  ws.push({ toolCall: { functionCalls: [
+    { name: 'run_powershell', args: { command: 'Start-Process explorer $env:USERPROFILE\\Downloads' }, id: 'p1' },
+    { name: 'web_fetch', args: { url: 'https://example.com' }, id: 'w1' }
+  ] } });
+  await flush(40);
+
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(toolCalls.map((c) => c.name), ['run_powershell', 'web_fetch']);
+  assert.strictEqual(toolCalls[0].args.command, 'Start-Process explorer $env:USERPROFILE\\Downloads');
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.deepStrictEqual(resp.toolResponse.functionResponses.map((r) => [r.id, r.name, r.response.result]), [
+    ['p1', 'run_powershell', 'run_powershell ok'],
+    ['w1', 'web_fetch', 'web_fetch ok']
+  ]);
+  assert.ok(events.some((e) => e.type === 'tool' && e.phase === 'start' && e.tool === 'run_powershell' && /Start-Process/.test(e.command)));
+  assert.ok(events.some((e) => e.type === 'tool' && e.phase === 'done' && e.tool === 'web_fetch' && e.plan === 'agent'));
+
+  // finish the answer turn, then run_command must still be routed to the classic engine
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush();
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس ساعت چنده' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 'c1' }] } });
+  await flush(40);
+  assert.deepStrictEqual(calls, ['ساعت چنده']);
+  assert.strictEqual(toolCalls.length, 2);
+});
+
+test('bridge: long agent output reaches the model in full but is clipped in the UI event', async () => {
+  const events = [];
+  const long = 'خروجی-'.repeat(500);
+  const bridge = live.createBridge({
+    config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' },
+    execute: async () => ({ ok: true, reply: 'x', plan: 'time' }),
+    runTool: async () => ({ ok: true, reply: long, plan: 'agent:powershell' }),
+    send: (e) => events.push(e),
+    WebSocketImpl: FakeWS
+  });
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس لیست فایل‌ها رو بگیر' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_powershell', args: { command: 'Get-ChildItem' }, id: 'l1' }] } });
+  await flush(40);
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.strictEqual(resp.toolResponse.functionResponses[0].response.result, long);
+  const done = events.find((e) => e.type === 'tool' && e.phase === 'done');
+  assert.strictEqual(done.reply.length, 600);
+  assert.strictEqual(done.plan, 'agent:powershell');
+});
+
+test('bridge: unknown function names stay refused even when runTool is available', async () => {
+  const { bridge, toolCalls } = makeAgentBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  ws.push({ serverContent: { inputTranscription: { text: 'جارویس' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'rm_rf', args: {}, id: 'x' }] } });
+  await flush(30);
+  assert.deepStrictEqual(toolCalls, []);
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.ok(/تعریف نشده/.test(resp.toolResponse.functionResponses[0].response.result));
+});
+
+test('free mode: speech without the wake word is answered and tools run until free mode is turned off', async () => {
+  const { bridge, events, toolCalls } = makeAgentBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  bridge.handleClient(JSON.stringify({ type: 'freeMode', on: true }));
+  const note = ws.sent[ws.sent.length - 1];
+  assert.ok(note.clientContent, 'the model is told about the mode switch');
+  assert.match(note.clientContent.turns[0].parts[0].text, /گفتگوی آزاد/);
+  assert.strictEqual(note.clientContent.turnComplete, false, 'the note must not trigger a spoken reply');
+
+  // no «جارویس» in this turn at all
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_powershell', args: { command: 'Get-Date' }, id: 'fm1' }] } });
+  await flush(40);
+  assert.deepStrictEqual(toolCalls.map((c) => c.name), ['run_powershell']);
+  assert.strictEqual(toolCalls[0].args.command, 'Get-Date');
+  const resp = ws.sent.find((m) => m.toolResponse);
+  assert.strictEqual(resp.toolResponse.functionResponses[0].id, 'fm1');
+
+  // the spoken answer that follows the tool result
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, outputTranscription: { text: 'آره' }, turnComplete: true } });
+  await flush(60);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1);
+  assert.ok(events.some((e) => e.type === 'assistantText' && e.text === 'آره'));
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+
+  // switch free mode off: the wake gate must be back
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'freeMode', on: false }));
+  const note2 = ws.sent[ws.sent.length - 1];
+  assert.ok(note2.clientContent);
+  assert.match(note2.clientContent.turns[0].parts[0].text, /خاموش/);
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_powershell', args: { command: 'Get-Date' }, id: 'fm2' }] } });
+  ws.push({ serverContent: { outputTranscription: { text: 'آره' }, turnComplete: true } });
+  await flush(700);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'audio is suppressed again');
+  assert.strictEqual(toolCalls.length, 1, 'no tool runs without the wake word after free mode is off');
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1, 'the ignored turn still closes');
+});
+
+test('free mode: a tool call that arrives before the transcript runs once the decision timer passes', async () => {
+  const { bridge, events, toolCalls } = makeAgentBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+  bridge.handleClient(JSON.stringify({ type: 'freeMode', on: true }));
+  ws.push({ toolCall: { functionCalls: [{ name: 'press_keys', args: { keys: 'win+d' }, id: 'k1' }] } });
+  await flush(30);
+  assert.deepStrictEqual(toolCalls, [], 'held until the wake-hold timer decides');
+  await flush(520);
+  assert.deepStrictEqual(toolCalls.map((c) => c.name), ['press_keys']);
+  assert.ok(events.some((e) => e.type === 'tool' && e.phase === 'start' && e.command === 'کلید: win+d'));
+});
+
+test('typed text: a mic activityStart right after a typed message does not swallow its reply', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  bridge.handleClient(JSON.stringify({ type: 'text', text: 'ساعت چنده؟' }));
+  // microphone activity is detected while the model is still answering the typed message
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'ساعت چنده' }, id: 'ty1' }] } });
+  ws.push({ serverContent: { inputTranscription: { text: 'صدای پس‌زمینه' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(80);
+  assert.deepStrictEqual(calls, ['ساعت چنده']);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1);
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('typed text: the grace window is short and does not open the mic gate for later speech', async () => {
+  const events = [];
+  const calls = [];
+  const bridge = live.createBridge({
+    config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' },
+    execute: async (cmd) => { calls.push(cmd); return { ok: true, reply: 'ok', plan: 'time' }; },
+    send: (e) => events.push(e),
+    wakeHoldMs: 40,
+    typedGraceMs: 60,
+    WebSocketImpl: FakeWS
+  });
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  bridge.handleClient(JSON.stringify({ type: 'text', text: 'ساعت چنده؟' }));
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(30);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'the typed message itself is answered');
+
+  // let the grace window pass, then a spoken turn without the name must be ignored again
+  await flush(120);
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(150);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0);
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});

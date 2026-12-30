@@ -10,7 +10,7 @@
   var els = {
     orb: $('orb'), title: $('phaseTitle'), hint: $('phaseHint'), transcript: $('transcript'),
     notice: $('notice'), btnMic: $('btnMic'), btnTts: $('btnTts'), btnHands: $('btnHands'),
-    btnAi: $('btnAi'),
+    btnAi: $('btnAi'), btnFree: $('btnFree'),
     btnQuit: $('btnQuit'), btnClear: $('btnClear'), form: $('askForm'), input: $('askInput'),
     log: $('log'), logEmpty: $('logEmpty')
   };
@@ -23,12 +23,14 @@
     speaking: ['دارم جواب می‌دم…', 'جواب رو برات می‌خونم.'],
     connecting: ['دارم به دستیار هوشمند وصل می‌شم…', 'یه لحظه صبر کن…'],
     ailistening: ['هوش مصنوعی فعاله', 'کافیه بگی «جارویس» و بعد دستورت رو بگو.'],
+    aifree: ['حالت گفتگوی آزاد روشنه', 'هر چی بگی می‌شنوم و انجام می‌دم؛ لازم نیست «جارویس» بگی.'],
     aitalking: ['می‌شنوم…', 'بعد از جملت جواب می‌دم.'],
     aiprocessing: ['دارم انجام می‌دم…', 'دستورت رو دارم اجرا می‌کنم.'],
     aispeaking: ['دارم جواب می‌دم…', 'صدای جارویس رو می‌شنوی.']
   };
 
   var AI_PREF_KEY = 'jarvis_pc_ai_v1';
+  var FREE_PREF_KEY = 'jarvis_pc_free_v1';
   var AI_ERR_REASONS = {
     'no-key': 'کلید Gemini پیدا نشد؛ حالت کلاسیک فعاله.',
     'old-node': 'نسخهٔ Node.js برای هوش مصنوعی قدیمیه (Node 22+ لازمه)؛ حالت کلاسیک فعاله.'
@@ -62,7 +64,8 @@
     aiMode: false,
     aiConnecting: false,
     aiTalking: false,
-    aiMic: false
+    aiMic: false,
+    freeChat: false
   };
 
   var current = null;
@@ -102,7 +105,7 @@
       if (state.aiTalking) return 'aitalking';
       if (state.busy) return 'aiprocessing';
       if (state.aiConnecting || !state.aiMic) return 'connecting';
-      return 'ailistening';
+      return state.freeChat ? 'aifree' : 'ailistening';
     }
     if (state.busy) return 'processing';
     if (state.speaking) return 'speaking';
@@ -143,6 +146,12 @@
       els.btnAi.title = state.aiAvailable
         ? ('Gemini Live' + (state.aiModel ? ' — ' + state.aiModel.replace(/^models\//, '') : ''))
         : (AI_ERR_REASONS[state.aiReason] || 'برای فعال شدن، کلید Gemini رو تنظیم کن.');
+    }
+    if (els.btnFree) {
+      els.btnFree.classList.toggle('on', ai && state.freeChat);
+      els.btnFree.setAttribute('aria-pressed', (ai && state.freeChat) ? 'true' : 'false');
+      els.btnFree.disabled = !ai;
+      els.btnFree.textContent = state.freeChat ? 'گفتگوی آزاد: روشن' : 'گفتگوی آزاد: خاموش';
     }
 
     var msg = state.noticeText;
@@ -796,6 +805,14 @@
 
   if (els.btnAi) els.btnAi.addEventListener('click', toggleAi);
 
+  if (els.btnFree) els.btnFree.addEventListener('click', function () {
+    if (!state.aiMode) return;
+    state.freeChat = !state.freeChat;
+    saveFreePref();
+    if (liveCtl) { try { liveCtl.setFreeMode(state.freeChat); } catch (e) {} }
+    render();
+  });
+
   els.btnClear.addEventListener('click', function () {
     logs = [];
     saveLog();
@@ -831,6 +848,14 @@
     try { window.localStorage.setItem(AI_PREF_KEY, aiUserPref ? '1' : '0'); } catch (e) {}
   }
 
+  function loadFreePref() {
+    try { state.freeChat = window.localStorage.getItem(FREE_PREF_KEY) === '1'; } catch (e) { state.freeChat = false; }
+  }
+
+  function saveFreePref() {
+    try { window.localStorage.setItem(FREE_PREF_KEY, state.freeChat ? '1' : '0'); } catch (e) {}
+  }
+
   function startClassic() {
     if (!SR) {
       setNotice(SR_MISSING, true);
@@ -855,6 +880,7 @@
   function init() {
     loadLog();
     loadAiPref();
+    loadFreePref();
     renderLog();
     render();
     initVoices();

@@ -383,11 +383,11 @@
       </details>
       <details class="qa reveal">
         <summary><span class="qi"><svg><use href="#i-terminal"/></svg></span> نسخهٔ ویندوز (PC) چطور کار می‌کنه و چه محدودیتی داره؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
-        <div class="ans">نسخهٔ PC یک سرور محلی کوچک (Node.js) روی <code>127.0.0.1</code> و یک رابط فارسی در Chrome یا Edge هست؛ با <code>start.bat</code> اجرا می‌شه. تشخیص گفتار فارسی از <b>Web Speech API</b> مرورگر استفاده می‌کنه که به <b>اینترنت</b> نیاز داره، و جواب صوتی فقط وقتی کار می‌کنه که <b>صدای فارسی ویندوز</b> نصب باشه. در نسخهٔ ۱.۱.۰ حالت هوش مصنوعی Gemini Live هم اضافه شده (کلید در <code>.jarvis\gemini.key</code>). صفحه باید باز بمونه تا شنونده گوش بده. جزئیات بیشتر در بخش <a href="#pc">نسخهٔ ویندوز</a>.</div>
+        <div class="ans">نسخهٔ PC یک سرور محلی کوچک (Node.js) روی <code>127.0.0.1</code> و یک رابط فارسی در Chrome یا Edge هست؛ با <code>start.bat</code> اجرا می‌شه. تشخیص گفتار فارسی از <b>Web Speech API</b> مرورگر استفاده می‌کنه که به <b>اینترنت</b> نیاز داره، و جواب صوتی فقط وقتی کار می‌کنه که <b>صدای فارسی ویندوز</b> نصب باشه. در نسخهٔ ۱.۲.۰ حالت هوش مصنوعی Gemini Live، ابزارهای ایجنتی (PowerShell با فیلتر ایمنی، تایپ متن، زدن کلید، خواندن صفحهٔ وب)، گفتگوی آزاد و پیدا کردن خودکار پروکسی هم اضافه شده (کلید در <code>.jarvis\gemini.key</code>). صفحه باید باز بمونه تا شنونده گوش بده. جزئیات بیشتر در بخش <a href="#pc">نسخهٔ ویندوز</a>.</div>
       </details>
       <details class="qa reveal">
         <summary><span class="qi"><svg><use href="#i-code"/></svg></span> این نسخه روی دستگاه واقعی تست شده؟ <span class="chev"><svg><use href="#i-chev"/></svg></span></summary>
-        <div class="ans">منطق دستورها، تشخیص کلمه بیدارسازی و پروتکل Gemini Live (ساخت درخواست، گیت «جارویس»، پاک‌سازی کلید، دسته‌بندی خطاها) با <b>۱۷ تست واحد JVM در دو گروه</b> (همه موفق) بررسی شده و APK با موفقیت ساخته و امضا شده؛ نسخهٔ PC هم <b>۳۲ تست واحد</b> دارد و اتصال واقعی Live، زمان اجرای دستور «ساعت چنده» و گیت «جارویس» روی سرور محلی تست شده (تست با میکروفون واقعی انجام نشده). اما در محیط ساخت دستگاه یا شبیه‌ساز اندروید در دسترس نبود، پس تست اجرای واقعی نسخهٔ ۱.۲.۰ روی گوشی انجام نشده. اگه جایی مشکل دیدی، توی <b>Issues</b> گیت‌هاب گزارش بده.</div>
+        <div class="ans">منطق دستورها، تشخیص کلمه بیدارسازی و پروتکل Gemini Live (ساخت درخواست، گیت «جارویس»، پاک‌سازی کلید، دسته‌بندی خطاها) با <b>۱۷ تست واحد JVM در دو گروه</b> (همه موفق) بررسی شده و APK با موفقیت ساخته و امضا شده؛ نسخهٔ PC هم <b>۵۲ تست واحد</b> دارد و اتصال واقعی Live، دستورهای کلاسیک، ابزار PowerShell و خواندن وب و رابط صفحه در Chrome هدلس تست شده (تست با میکروفون واقعی انجام نشده و تایپ متن/زدن کلید با کیبورد واقعی تست نشده). اما در محیط ساخت دستگاه یا شبیه‌ساز اندروید در دسترس نبود، پس تست اجرای واقعی نسخهٔ ۱.۲.۰ روی گوشی انجام نشده. اگه جایی مشکل دیدی، توی <b>Issues</b> گیت‌هاب گزارش بده.</div>
       </details>
     </div>
   </div>
@@ -399,7 +399,7 @@
     <div class="sec-head reveal">
       <span class="eyebrow"><svg><use href="#i-terminal"/></svg> تازه • نسخهٔ کامپیوتر</span>
       <h2>JARVIS برای ویندوز (PC)</h2>
-      <p>همون دستیار صوتی فارسی، این بار روی کامپیوتر ویندوزی: یک سرور محلی کوچک بدون هیچ وابستگی npm و یک رابط فارسی و راست‌به‌چپ در Chrome یا Edge — به‌همراه <b>حالت هوش مصنوعی Gemini Live</b> (اختیاری) که میکروفون رو مستقیم به Gemini می‌رسونه.</p>
+      <p>همون دستیار صوتی فارسی، این بار روی کامپیوتر ویندوزی: یک سرور محلی کوچک بدون هیچ وابستگی npm و یک رابط فارسی و راست‌به‌چپ در Chrome یا Edge — به‌همراه <b>حالت هوش مصنوعی Gemini Live</b> (اختیاری) که میکروفون رو مستقیم به Gemini می‌رسونه و حالا <b>دستیار ایجنتی</b> هم هست: هر کاری بگی رو با PowerShell، تایپ متن، زدن کلید و خواندن صفحهٔ وب انجام می‌ده.</p>
     </div>
     <div class="split">
       <div class="kw-cards reveal">
@@ -407,6 +407,7 @@
         <div class="kw"><span class="ico"><svg><use href="#i-search"/></svg></span><b>سایت و جستجو</b><span>«یوتیوب رو باز کن» • «برو به example.com» • «هواشناسی فردا رو جستجو کن»</span></div>
         <div class="kw"><span class="ico"><svg><use href="#i-volume"/></svg></span><b>صدا و مدیا</b><span>«صدا رو زیاد / کم کن» • «بی‌صدا کن» • «پخش کن» • «آهنگ بعدی» • «آهنگ قبلی»</span></div>
         <div class="kw"><span class="ico"><svg><use href="#i-power"/></svg></span><b>سیستم و قدرت</b><span>«اسکرین شات بگیر» • «کامپیوتر رو قفل کن» • «دسکتاپ رو نشون بده» • «خاموش کن» (۳۰ ثانیه فرصت لغو) • «ریستارت کن» • «برو تو حالت خواب»</span></div>
+        <div class="kw"><span class="ico"><svg><use href="#i-spark"/></svg></span><b>دستیار ایجنتی (هوش مصنوعی)</b><span>«جارویس، با PowerShell اسم کامپیوتر رو بگو» • «پوشهٔ دانلود رو باز کن و بگو توش چیه» • «صفحهٔ example.com رو بخون» • گفتگوی آزاد بدون گفتن نام</span></div>
       </div>
       <div class="terminal reveal" aria-label="نمونه اجرای دستورها در ویندوز (شبیه‌سازی)">
         <div class="bar"><i></i><i></i><i></i><span>نمونه اجرای دستورها در ویندوز (شبیه‌سازی)</span></div>
@@ -421,16 +422,19 @@
           <div class="sep"></div>
           <div class="row"><span class="who me">تو</span><span class="txt">«جارویس، ساعت چنده»</span></div>
           <div class="row"><span class="who ai">JARVIS</span><span class="txt">الان ساعت ۰۶:۱۳ دقیقه‌ست.</span></div>
+          <div class="sep"></div>
+          <div class="row"><span class="who me">تو</span><span class="txt">«جارویس، با <span class="k">PowerShell</span> اسم کامپیوتر رو بگو»</span></div>
+          <div class="row"><span class="who ai">JARVIS</span><span class="txt">اسم کامپیوترت DESKTOP-XXXX هست.</span></div>
         </div>
       </div>
     </div>
     <div class="dl-actions" style="justify-content:center;margin-top:26px">
-      <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.2.0/JARVIS-pc-1.1.0.zip"><svg><use href="#i-download"/></svg>دانلود نسخهٔ ویندوز — JARVIS-pc-1.1.0.zip</a>
+      <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.2.0/JARVIS-pc-1.2.0.zip"><svg><use href="#i-download"/></svg>دانلود نسخهٔ ویندوز — JARVIS-pc-1.2.0.zip</a>
       <a class="btn btn-ghost btn-lg" href="https://github.com/Incontinental/jarvis-android/tree/main/pc" target="_blank" rel="noopener"><svg><use href="#i-code"/></svg>سورس نسخهٔ PC</a>
     </div>
     <div class="note reveal">
       <svg><use href="#i-check"/></svg>
-      <span><b>پیش‌نیازها:</b> ویندوز ۱۰/۱۱ • Node.js 18+ (برای حالت هوش مصنوعی ۲۲+) • Chrome یا Edge • صدای فارسی ویندوز (اختیاری، برای جواب صوتی حالت کلاسیک) • کلید Gemini API (اختیاری، برای حالت هوش مصنوعی). زیپ رو باز کن و روی <code>start.bat</code> دوبار کلیک کن؛ سرور روی <code>127.0.0.1:8765</code> بالا میاد و Chrome/Edge در حالت برنامه باز می‌شه. <b>حالت هوش مصنوعی:</b> کلید رو در <code>C:\Users\&lt;نام‌کاربری&gt;\.jarvis\gemini.key</code> بذار؛ صدا مستقیم به Gemini Live می‌ره و مدل فقط وقتی «جارویس» گفته بشه جواب می‌ده. <b>صادقانه:</b> در حالت کلاسیک، تشخیص گفتار فارسی مرورگر به اینترنت نیاز داره (صدا توسط سرویس تشخیص گفتار خود مرورگر پردازش می‌شه)، ولی متن دستور و اجرای اون فقط روی کامپیوتر خودت انجام می‌شه؛ در حالت هوش مصنوعی هم صدا به سرورهای Google می‌ره و به اینترنت نیاز داره؛ صفحه باید باز بمونه تا شنونده گوش بده؛ اگر صدای فارسی نصب نباشه جواب‌های حالت کلاسیک فقط نوشته می‌شن.</span>
+      <span><b>پیش‌نیازها:</b> ویندوز ۱۰/۱۱ • Node.js 18+ (برای حالت هوش مصنوعی ۲۲+) • Chrome یا Edge • صدای فارسی ویندوز (اختیاری، برای جواب صوتی حالت کلاسیک) • کلید Gemini API (اختیاری، برای حالت هوش مصنوعی). زیپ رو باز کن و روی <code>start.bat</code> دوبار کلیک کن؛ سرور روی <code>127.0.0.1:8765</code> بالا میاد و Chrome/Edge در حالت برنامه باز می‌شه. <b>حالت هوش مصنوعی:</b> کلید رو در <code>C:\Users\&lt;نام‌کاربری&gt;\.jarvis\gemini.key</code> بذار؛ صدا مستقیم به Gemini Live می‌ره و مدل در حالت عادی فقط وقتی «جارویس» گفته بشه جواب می‌ده (با دکمهٔ «گفتگوی آزاد» بدون گفتن نام هم جواب می‌گیری). مدل برای انجام کارها ابزارهای محلی داره: PowerShell (کارهای خطرناک مسدود)، تایپ متن، زدن کلید و خواندن صفحهٔ وب؛ پروکسی محلی کارآمد هم خودکار پیدا می‌شه. <b>صادقانه:</b> در حالت کلاسیک، تشخیص گفتار فارسی مرورگر به اینترنت نیاز داره (صدا توسط سرویس تشخیص گفتار خود مرورگر پردازش می‌شه)، ولی متن دستور و اجرای اون فقط روی کامپیوتر خودت انجام می‌شه؛ در حالت هوش مصنوعی هم صدا به سرورهای Google می‌ره و به اینترنت نیاز داره؛ صفحه باید باز بمونه تا شنونده گوش بده؛ اگر صدای فارسی نصب نباشه جواب‌های حالت کلاسیک فقط نوشته می‌شن.</span>
     </div>
   </div>
 </section>
@@ -441,10 +445,10 @@
     <div class="dl-band reveal">
       <span class="eyebrow"><svg><use href="#i-spark"/></svg> آماده‌ست</span>
       <h2>گوشیت و کامپیوترت رو با صدا کنترل کن</h2>
-      <p>دانلود نسخه ۱.۲.۰ با هوش مصنوعی Gemini Live برای اندروید ۸ به بالا، و نسخهٔ ویندوز (PC 1.1.0) برای ویندوز ۱۰/۱۱. متن‌بازه؛ می‌تونی سورسش رو ببینی، فورک کنی و بهترش کنی.</p>
+      <p>دانلود نسخه ۱.۲.۰ با هوش مصنوعی Gemini Live برای اندروید ۸ به بالا، و نسخهٔ ویندوز (PC 1.2.0) با دستیار ایجنتی برای ویندوز ۱۰/۱۱. متن‌بازه؛ می‌تونی سورسش رو ببینی، فورک کنی و بهترش کنی.</p>
       <div class="dl-actions">
         <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.2.0/JARVIS-android-1.2.0.apk"><svg><use href="#i-download"/></svg>دانلود APK اندروید</a>
-        <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.2.0/JARVIS-pc-1.1.0.zip"><svg><use href="#i-download"/></svg>دانلود نسخهٔ ویندوز (PC)</a>
+        <a class="btn btn-primary btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/download/v1.2.0/JARVIS-pc-1.2.0.zip"><svg><use href="#i-download"/></svg>دانلود نسخهٔ ویندوز (PC)</a>
         <a class="btn btn-ghost btn-lg" href="https://github.com/Incontinental/jarvis-android/releases/latest" target="_blank" rel="noopener"><svg><use href="#i-github"/></svg>صفحه ریلیزها</a>
         <a class="btn btn-ghost btn-lg" href="https://github.com/Incontinental/jarvis-android" target="_blank" rel="noopener"><svg><use href="#i-code"/></svg>سورس کد</a>
       </div>
@@ -452,7 +456,7 @@
         <span><svg><use href="#i-check"/></svg> نسخه ۱.۲.۰ اندروید</span>
         <span><svg><use href="#i-check"/></svg> ۱۰.۶ مگابایت</span>
         <span><svg><use href="#i-check"/></svg> اندروید ۸ به بالا</span>
-        <span><svg><use href="#i-check"/></svg> نسخهٔ PC: ۱.۱.۰ — ویندوز + Node.js 18+ (هوش مصنوعی: ۲۲+)</span>
+        <span><svg><use href="#i-check"/></svg> نسخهٔ PC: ۱.۲.۰ — ویندوز + Node.js 18+ (هوش مصنوعی: ۲۲+)</span>
         <span><svg><use href="#i-check"/></svg> امضاشده و آماده نصب</span>
       </div>
     </div>

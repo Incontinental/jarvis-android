@@ -12,8 +12,10 @@ const engine = require('./lib/engine');
 const sys = require('./lib/system');
 const wsLib = require('./lib/ws');
 const live = require('./lib/live');
+const agent = require('./lib/agent');
+const proxyLib = require('./lib/proxy');
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const PORT = parseInt(process.env.JARVIS_PORT || '8765', 10);
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -176,6 +178,28 @@ async function executeTool(command) {
   return { ok: !!result.ok, reply: result.reply, plan: plan.type, detail: result.detail || null };
 }
 
+// Agent tools: anything run_command does not cover is done with real local capabilities.
+async function executeAgentTool(name, args) {
+  args = args && typeof args === 'object' ? args : {};
+  if (name === 'run_powershell') {
+    var r = await agent.runPowerShell(args.command);
+    return { ok: !!r.ok, reply: r.reply, plan: 'agent:powershell' };
+  }
+  if (name === 'type_text') {
+    var t = await agent.typeText(args.text);
+    return { ok: !!t.ok, reply: t.reply, plan: 'agent:type' };
+  }
+  if (name === 'press_keys') {
+    var k = await agent.pressKeys(args.keys);
+    return { ok: !!k.ok, reply: k.reply, plan: 'agent:keys' };
+  }
+  if (name === 'web_fetch') {
+    var w = await agent.fetchUrl(args.url);
+    return { ok: !!w.ok, reply: w.reply, plan: 'agent:web' };
+  }
+  return { ok: false, reply: 'این ابزار ناشناخته‌ست و اجرا نشد.', plan: 'agent' };
+}
+
 // ------------------------------------------------------------------ http helpers
 
 function localOnly(req) {
@@ -289,6 +313,7 @@ function handleLiveConnection(conn) {
   bridge = live.createBridge({
     config: live.loadConfig(),
     execute: executeTool,
+    runTool: executeAgentTool,
     send: send,
     onClose: function () { try { if (!conn.closed) conn.close(1000, 'closed'); } catch (e) {} }
   });
@@ -395,47 +420,14 @@ server.on('error', function (err) {
   }
 });
 
-// ------------------------------------------------------------------ proxy bootstrap + start
-
-function parseProxyServer(value) {
-  var v = String(value || '').trim();
-  if (!v) return '';
-  if (v.indexOf('=') >= 0) {
-    var map = {};
-    v.split(';').forEach(function (part) {
-      var i = part.indexOf('=');
-      if (i > 0) map[part.slice(0, i).trim().toLowerCase()] = part.slice(i + 1).trim();
-    });
-    v = map.https || map.http || map.socks || '';
-  }
-  if (!v) return '';
-  var m = /^(?:(https?|socks[45]?):\/\/)?([A-Za-z0-9.\-]+):(\d{1,5})$/.exec(v);
-  if (!m) return '';
-  if (m[1] && !/^https?$/i.test(m[1])) return '';
-  return 'http://' + m[2] + ':' + m[3];
-}
-
-function readSystemProxy() {
-  if (process.platform !== 'win32') return '';
-  try {
-    var out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { encoding: 'utf8', windowsHide: true, timeout: 4000 });
-    var en = /ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)/.exec(out);
-    if (!en || parseInt(en[1], 16) !== 1) return '';
-    var srv = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/.exec(out);
-    return srv ? parseProxyServer(srv[1]) : '';
-  } catch (e) {
-    return '';
-  }
-}
+// ------------------------------------------------------------------ proxy auto-detect + start
 
 // Node only routes fetch/WebSocket through a proxy when the proxy env vars exist at process start.
-// If Windows has a system proxy enabled, re-launch this server once with those variables set.
-function bootstrapProxy(aiWanted) {
-  if (!aiWanted || process.platform !== 'win32') return false;
+// Find a local proxy that can reach Google (VPN/filter-breaker apps) and re-launch once with those vars.
+function bootstrapProxy(proxy) {
+  if (!proxy || process.platform !== 'win32') return false;
   if (process.env.JARVIS_PROXY_CHILD === '1' || process.env.JARVIS_NO_PROXY_BOOTSTRAP === '1') return false;
   if (process.env.NODE_USE_ENV_PROXY === '1' && (process.env.HTTPS_PROXY || process.env.https_proxy)) return false;
-  var proxy = readSystemProxy();
-  if (!proxy) return false;
   var child;
   try {
     child = spawn(process.execPath, [process.argv[1]].concat(process.argv.slice(2)), {
@@ -454,6 +446,7 @@ function bootstrapProxy(aiWanted) {
   } catch (e) {
     return false;
   }
+  console.log('Using local proxy ' + proxy + ' for Gemini Live.');
   // The launcher stays alive as a thin supervisor: the child inherits this console, so its logs
   // remain visible and closing the window stops both. (A launcher that exits immediately would
   // take the child down with it on some Windows setups.)
@@ -482,4 +475,11 @@ function listenNow() {
 }
 
 var bootCfg = live.loadConfig();
-if (!bootstrapProxy(!!bootCfg.key && typeof WebSocket === 'function')) listenNow();
+if (bootCfg.key && typeof WebSocket === 'function') {
+  // Probe local proxies in parallel (JARVIS_PROXY / env proxy / Windows system proxy / local listening ports).
+  proxyLib.findWorkingProxy({ excludePort: PORT }).then(function (proxy) {
+    if (!bootstrapProxy(proxy)) listenNow();
+  }).catch(function () { listenNow(); });
+} else {
+  listenNow();
+}

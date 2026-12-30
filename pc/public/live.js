@@ -78,6 +78,10 @@
     var playTimer = 0;
     var nextPlayTime = 0;
     var resample = null;
+    var wantFree = false;
+    // Typed messages take priority: while their answer is pending the mic is held back so
+    // background noise cannot hijack the typed turn.
+    var typedUntil = 0;
 
     // local VAD state
     var speaking = false;
@@ -209,6 +213,11 @@
 
     function onFrame(x, sampleRate) {
       if (!ready) return;
+      if (Date.now() < typedUntil) {
+        if (speaking) closeSpeech();
+        pre = [];
+        return;
+      }
       var rms = computeRms(x);
       var thr = Math.min(gate.maxThr, Math.max(gate.minThr, noise * gate.noiseMult));
       if (playing()) thr = Math.min(0.09, thr * 1.9);
@@ -326,6 +335,8 @@
         switch (m.type) {
           case 'ready':
             ready = true;
+            typedUntil = 0;
+            if (wantFree) send({ type: 'freeMode', on: true });
             emit('onReady', { model: m.model, voice: m.voice });
             startCapture(my);
             break;
@@ -346,6 +357,7 @@
             emit('onInterrupted', {});
             break;
           case 'turnComplete':
+            typedUntil = 0;
             emit('onTurnComplete', {});
             break;
           case 'reconnecting':
@@ -369,6 +381,7 @@
         if (my !== token) return;
         var wasReady = ready;
         ready = false;
+        typedUntil = 0;
         stopCapture();
         dropPlayback();
         ws = null;
@@ -389,6 +402,7 @@
       running = false;
       token++;
       ready = false;
+      typedUntil = 0;
       try { if (ws) ws.close(); } catch (e) {}
       ws = null;
       stopCapture();
@@ -399,7 +413,19 @@
     function sendText(text) {
       var t = String(text == null ? '' : text).trim();
       if (!t || !ready) return false;
-      return send({ type: 'text', text: t.slice(0, 600) });
+      var ok = send({ type: 'text', text: t.slice(0, 600) });
+      if (ok) {
+        typedUntil = Date.now() + 15000;
+        if (speaking) closeSpeech();
+        pre = [];
+      }
+      return ok;
+    }
+
+    function setFreeMode(on) {
+      wantFree = !!on;
+      send({ type: 'freeMode', on: wantFree });
+      return wantFree;
     }
 
     function isReady() { return ready; }
@@ -409,6 +435,7 @@
       start: start,
       stop: stop,
       sendText: sendText,
+      setFreeMode: setFreeMode,
       isReady: isReady,
       isRunning: isRunning,
       unlockAudio: function () { resumePlayback(); if (capCtx && capCtx.state === 'suspended') { try { capCtx.resume(); } catch (e) {} } },
