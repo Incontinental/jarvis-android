@@ -230,10 +230,30 @@ function resolveOpen(target) {
   return { kind: 'app', app: app };
 }
 
+// Self words: asking to close these must never reach a window-closing routine.
+var SELF_WORDS = ['خود', 'خودت', 'خودتو', 'خودم', 'خودمو', 'خودش', 'خودشو', 'خودتون', 'خودمون', 'خودتان', 'جارویس', 'جرویس', 'جاروس', 'جاریس', 'جویس', 'دستیار', 'اسیستنت', 'dastyar', 'jarvis', 'assistant', 'عامل'];
+
+function resolveClose(target) {
+  var tg = cleanTarget(target);
+  // «برنامه رو ببند» / «رو ببند» (after the wake word was stripped): refuse to guess, never close JARVIS
+  if (!tg) return { self: true, app: { id: 'jarvis', label: 'جارویس', names: ['jarvis'] } };
+  var toks = tg.split(' ');
+  for (var i = 0; i < toks.length; i++) {
+    if (SELF_WORDS.indexOf(toks[i]) >= 0) return { self: true, app: { id: 'jarvis', label: 'جارویس', names: ['jarvis'] } };
+  }
+  if (/^(همه|همشون|همه پنجره ها|همه پنجره‌ها|all)$/.test(tg)) {
+    return { app: { id: 'all', label: 'همهٔ پنجره‌ها', names: [tg], exes: [], terms: ['*'] } };
+  }
+  var app = matchByNames(tg, APPS);
+  if (app) return { app: app };
+  return { app: { id: 'custom', label: tg, names: [tg], exes: [], terms: [tg] } };
+}
+
 // ------------------------------------------------------------------ parse
 
 var HELP = [
   'باز کردن برنامهها: «کروم رو باز کن»، «تلگرام رو باز کن»، «نوتپد رو باز کن»',
+  'بستن برنامهها: «کروم رو ببند»، «نوتپد رو ببند» (خود جارویس هیچوقت بسته نمیشه)',
   'سایتها: «یوتیوب رو باز کن»، «گیتهاب رو باز کن»، «برو به example.com»',
   'جستجو: «هواشناسی فردا رو جستجو کن»',
   'صدا: «صدا رو زیاد کن»، «صدا رو کم کن»، «بیصدا کن»',
@@ -249,6 +269,12 @@ function parse(raw) {
   var rawUrl = rawUrlMatch ? rawUrlMatch[1].replace(/[.,;:!?)\]]+$/, '') : null;
   var t = stripWake(raw);
   if (!t) return { type: 'empty' };
+
+  // «جارویس رو ببند» / «خودت رو ببند» / «برنامه رو ببند»: JARVIS is never allowed to close itself
+  var rawT = canonical(raw);
+  if (/^(?:هی |الو |خب |اوکی |باشه )?(?:جارویس|جرویس|جاروس|جاریس|جویس|چرویس|دستیار|دست یار|dastyar|jarvis|خودت|خودتو|خودم|خودمو|خودش|خودشو|خودتون|خودمون|خود|برنامه|این برنامه|اپ|اپلیکیشن)(?: رو| و| تو| جان| عزیز)* ?(?:ببند|ببندش|ببندین|ببندشون|ببندینش)$/.test(rawT)) {
+    return { type: 'close_app', app: { id: 'jarvis', label: 'جارویس', names: ['jarvis'] }, self: true };
+  }
 
   // cancel pending shutdown / restart
   if (hasPhrase(t, ['خاموشی رو لغو کن', 'لغو خاموشی', 'خاموشی رو لغو', 'خاموشی رو کنسل کن', 'ریستارت رو لغو کن', 'لغو ریستارت', 'کنسل خاموشی', 'shutdown cancel', 'cancel shutdown', 'abort shutdown']) || /^(لغو|کنسل)( کن)?$/.test(t)) {
@@ -360,6 +386,19 @@ function parse(raw) {
     return { type: 'open_url', url: u, label: u.replace(/^https?:\/\//i, '').replace(/\/$/, '') };
   }
 
+  // close X  /  X رو ببند  (before «open X» because both end in a verb)
+  if (/^(?:ببند|ببندش|ببندین)\s/.test(t) || /(?:^|\s)(?:ببند|ببندش|ببندین|ببندشون)$/.test(t)) {
+    var closeTarget = null;
+    var cm = t.match(/^(.+?) رو (?:ببند|ببندش|ببندین|ببندشون)$/);
+    if (cm) closeTarget = cm[1];
+    if (closeTarget === null) { cm = t.match(/^(.+?) (?:رو )?(?:ببند|ببندش|ببندین|ببندشون)$/); if (cm) closeTarget = cm[1]; }
+    if (closeTarget === null) { cm = t.match(/^(?:ببند|ببندش|ببندین) (.+)$/); if (cm) closeTarget = cm[1]; }
+    if (closeTarget !== null) {
+      var cr = resolveClose(closeTarget);
+      if (cr) return { type: 'close_app', app: cr.app, self: !!cr.self };
+    }
+  }
+
   // open X  /  X رو باز کن
   var target = null;
   var m = t.match(/^(.+?) رو (?:باز|اجرا|اوپن) کن$/);
@@ -387,6 +426,7 @@ var API = {
   stripWake: stripWake,
   isWakeToken: isWakeToken,
   resolveOpen: resolveOpen,
+  resolveClose: resolveClose,
   faDigitsToAscii: faDigitsToAscii,
   HELP: HELP,
   APPS: APPS,

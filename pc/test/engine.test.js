@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parse, canonical, detectWake, stripWake } = require('../lib/engine');
+const { parse, canonical, detectWake, stripWake, resolveClose } = require('../lib/engine');
 
 test('normalisation and wake word', () => {
   assert.equal(canonical('  اسکرین   شات  '), 'اسکرینشات');
@@ -93,6 +93,44 @@ test('power', () => {
   assert.equal(parse('خاموشی رو لغو کن').type, 'cancel_power');
   assert.equal(parse('لغو').type, 'cancel_power');
   assert.equal(parse('برو تو حالت خواب').type, 'sleep');
+});
+
+test('close app: «X رو ببند» closes the right app and never lets JARVIS close itself', () => {
+  let p = parse('کروم رو ببند');
+  assert.equal(p.type, 'close_app'); assert.equal(p.app.id, 'chrome'); assert.ok(!p.self);
+  p = parse('نوت‌پد رو ببند');
+  assert.equal(p.type, 'close_app'); assert.equal(p.app.id, 'notepad');
+  p = parse('واتساپ رو ببند');
+  assert.equal(p.type, 'close_app'); assert.equal(p.app.id, 'whatsapp');
+  p = parse('ببند کروم');
+  assert.equal(p.type, 'close_app'); assert.equal(p.app.id, 'chrome');
+  p = parse('تلگرام رو ببندش');
+  assert.equal(p.type, 'close_app'); assert.equal(p.app.id, 'telegram');
+  p = parse('همه رو ببند');
+  assert.equal(p.type, 'close_app'); assert.deepEqual(p.app.terms, ['*']);
+
+  // self-close attempts are flagged as such and never become an ordinary app
+  for (const t of ['خودت رو ببند', 'خودتو ببند', 'جارویس رو ببند', 'برنامه رو ببند', 'خودمو ببند', 'دستیار رو ببند', 'jarvis رو ببند']) {
+    const q = parse(t);
+    assert.equal(q.type, 'close_app', 'expected close_app for: ' + t);
+    assert.equal(q.self, true, 'expected the self-close flag for: ' + t);
+    assert.equal(q.app.id, 'jarvis', 'expected the jarvis target for: ' + t);
+  }
+  assert.equal(resolveClose('خودم').self, true);
+  assert.equal(resolveClose('').self, true);
+  assert.equal(resolveClose('کروم').app.id, 'chrome');
+
+  // an unknown app is closed by its own words
+  p = parse('فلان برنامه رو ببند');
+  assert.equal(p.type, 'close_app'); assert.equal(p.app.id, 'custom'); assert.deepEqual(p.app.terms, ['فلان برنامه']);
+
+  // these stay exactly what they were
+  assert.equal(parse('خاموش کن').type, 'shutdown');
+  assert.equal(parse('کامپیوتر رو خاموش کن').type, 'shutdown');
+  assert.equal(parse('صدا رو خاموش کن').type, 'volume');
+  assert.equal(parse('برو تو حالت خواب').type, 'sleep');
+  assert.equal(parse('کروم رو باز کن').type, 'open_app');
+  assert.equal(parse('خاموشی رو لغو کن').type, 'cancel_power');
 });
 
 test('info and chat', () => {

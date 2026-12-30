@@ -18,7 +18,7 @@ echo Starting JARVIS PC server on http://127.0.0.1:%PORT%/ ...
 start "JARVIS PC server" /min cmd /c "node server.js"
 timeout /t 1 /nobreak >nul
 
-set "URL=http://127.0.0.1:%PORT%/"
+set "URL=http://127.0.0.1:%PORT%/?main=1"
 set "CHROME=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
 set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"

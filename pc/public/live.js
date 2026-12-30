@@ -79,6 +79,7 @@
     var nextPlayTime = 0;
     var resample = null;
     var wantFree = false;
+    var lastLevelAt = 0;
     // Typed messages take priority: while their answer is pending the mic is held back so
     // background noise cannot hijack the typed turn.
     var typedUntil = 0;
@@ -219,6 +220,8 @@
         return;
       }
       var rms = computeRms(x);
+      var now = Date.now();
+      if (now - lastLevelAt >= 85) { lastLevelAt = now; emit('onLevel', Math.min(1, rms * 7)); }
       var thr = Math.min(gate.maxThr, Math.max(gate.minThr, noise * gate.noiseMult));
       if (playing()) thr = Math.min(0.09, thr * 1.9);
       var b64 = toInt16B64(resample ? (resample(x) || []) : x);
@@ -359,6 +362,13 @@
           case 'turnComplete':
             typedUntil = 0;
             emit('onTurnComplete', {});
+            break;
+          case 'session':
+            emit('onSession', !!m.open);
+            break;
+          case 'freeMode':
+            wantFree = !!m.on;
+            emit('onFreeMode', !!m.on);
             break;
           case 'reconnecting':
             emit('onReconnecting', { timeLeft: m.timeLeft || '' });

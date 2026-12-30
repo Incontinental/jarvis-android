@@ -489,9 +489,24 @@ test('wake: wakeAddressed recognises Persian and Latin spellings', () => {
     'جارویس', 'جرویس', 'جاروس', 'جاریس', 'جویس', 'چرویس', 'جاربيس', 'جرويس', 'جر ويس', 'Jorvi', 'Jorvi ساعت چند؟', 'Jarwis', 'Jarvez', 'Jervis', 'Garvis', 'Charvis', 'JAR VIS']) {
     assert.strictEqual(live.wakeAddressed(t), true, 'expected addressed: ' + t);
   }
-  for (const t of ['امروز هوا خیلی خوبه، نه؟', 'ساعت چنده', '', null, undefined, 'سلام خوبی', 'open the window', 'جرس', 'جاری', 'چرا', 'جواد', 'give me the file', 'jar', 'java']) {
+  for (const t of ['امروز هوا خیلی خوبه، نه؟', 'ساعت چنده', '', null, undefined, 'open the window', 'جرس', 'جاری', 'چرا', 'جواد', 'give me the file', 'jar', 'java']) {
     assert.strictEqual(live.wakeAddressed(t), false, 'expected ignored: ' + t);
   }
+});
+
+test('wake: extra call phrases (سلام، jj.iq، دستیار، wake up) and stop phrases', () => {
+  const wake = ['سلام', 'سلام خوبی', 'سلام چطوری', 'سلام، ساعت چنده؟', 'salam', 'هی سلام', 'الو سلام', 'دستیار', 'دستیار ساعت چنده', 'دست یار', 'dast yar',
+    'wake up', 'Wake up Jarvis', 'ویک آپ', 'ویکاپ', 'jj.iq', 'jj iq', 'j j . i q', 'JJ.IQ', 'g g iq', 'جی جی آی کیو', 'جی جی دات آی کیو'];
+  for (const t of wake) assert.strictEqual(live.wakeAddressed(t), true, 'expected addressed: ' + t);
+  const notWake = ['سلامت باشی', 'سلامتی', 'اوضاع خوبه', 'دستت درد نکنه', 'دستیارم', 'jj', 'iq'];
+  for (const t of notWake) assert.strictEqual(live.wakeAddressed(t), false, 'expected ignored: ' + t);
+
+  const stops = ['تمام', 'تموم', 'تمامه', 'تمومه', 'خاموش', 'خاموش شو', 'پایان', 'حرف نزن', 'حرف نزن دیگه', 'خدافظ', 'خداحافظ', 'خفه شو', 'بخواب', 'برو بخواب', 'sleep', 'goodbye', 'bye',
+    'تمومه دیگه', 'تمام لطفا', 'جارویس تمام', 'هی تمام', 'خب تمومه', 'خدافظ جارویس', 'jarvis bye', 'سلام تمام', 'wake up bye'];
+  for (const t of stops) assert.strictEqual(live.isStopPhrase(t), true, 'expected stop: ' + t);
+  // commands that merely contain one of these words are NOT stop phrases
+  const notStops = ['خاموش کن', 'کامپیوتر رو خاموش کن', 'صدا رو خاموش کن', 'برو تو حالت خواب', 'حالت خواب', 'خواب', 'تموم شد؟', 'سلام خوبی', 'ساعت چنده', 'تمامش کن', 'بخوابون', 'sleep mode', 'کروم رو ببند', 'پایان بازی'];
+  for (const t of notStops) assert.strictEqual(live.isStopPhrase(t), false, 'expected not a stop: ' + t);
 });
 
 test('wake: speech without the name is ignored: no audio, no text, no execution, but turn closes', async () => {
@@ -786,7 +801,7 @@ test('typed text: the grace window is short and does not open the mic gate for l
 
 // ------------------------------------------------------------------ Persian speech: pauses, late transcripts
 
-test('wake carry: «جارویس» in one mic segment and the request in the next are answered', async () => {
+test('conversation: a wake phrase opens the session, follow-up turns need no wake word, and a stop phrase closes it', async () => {
   const { bridge, events, calls } = makeBridge();
   bridge.start();
   const ws = FakeWS.last;
@@ -794,14 +809,15 @@ test('wake carry: «جارویس» in one mic segment and the request in the nex
   ws.push({ setupComplete: {} });
   await flush();
 
-  // first segment: only the name, transcribed without the final letter
+  // first segment: only the name (Persian speech often splits «جارویس» from the request)
   bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
   ws.push({ serverContent: { inputTranscription: { text: 'Jorvi' } } });
   ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
   await flush(80);
   assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'the name alone is addressed');
+  assert.ok(events.some((e) => e.type === 'session' && e.open === true), 'the session opens');
 
-  // the user pauses; the mic closes the segment and opens a new one for the request
+  // the user pauses; a new mic segment without the name is still answered
   events.length = 0;
   bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
   ws.push({ serverContent: { inputTranscription: { text: 'ساعت چنده' } } });
@@ -810,45 +826,116 @@ test('wake carry: «جارویس» in one mic segment and the request in the nex
   assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'the request after the name is answered');
   assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
 
-  // a tool call in the follow-up segment runs too
+  // a tool call in a follow-up segment runs too
   events.length = 0;
   bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
   ws.push({ serverContent: { inputTranscription: { text: 'صدا رو کم کن' } } });
   ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'صدا رو کم کن' }, id: 'wc1' }] } });
   await flush(60);
   assert.deepStrictEqual(calls, ['صدا رو کم کن']);
+
+  // «تمام» ends the conversation (the goodbye itself is still answered)
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'تمام' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(60);
+  assert.ok(events.some((e) => e.type === 'session' && e.open === false), 'the stop phrase closes the session');
+
+  // after that, speech without the name is ignored again
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(700);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'the closed session ignores plain speech again');
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
 });
 
-test('wake carry: the window expires and later speech without the name is ignored again', async () => {
-  const events = [];
-  const calls = [];
-  const bridge = live.createBridge({
-    config: { key: 'TESTKEY-1234567890abcdef', model: 'models/gemini-3.8-live', voice: 'Puck' },
-    execute: async (cmd) => { calls.push(cmd); return { ok: true, reply: 'ok', plan: 'time' }; },
-    send: (e) => events.push(e),
-    wakeHoldMs: 40,
-    wakeCarryMs: 70,
-    WebSocketImpl: FakeWS
-  });
+test('conversation: stop phrases are ignored when closed, and a stop phrase also turns off free chat', async () => {
+  const { bridge, events, calls } = makeBridge();
   bridge.start();
   const ws = FakeWS.last;
   ws.emit('open');
   ws.push({ setupComplete: {} });
   await flush();
 
-  ws.push({ serverContent: { inputTranscription: { text: 'جارویس' } } });
+  // nothing is open yet: a stop phrase alone must not be answered and must not emit any session event
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'تمام' } } });
   ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
-  await flush(25);
-  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1);
+  await flush(700);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'a stop phrase with no open conversation is ignored');
+  assert.strictEqual(events.filter((e) => e.type === 'session').length, 0, 'no session event is emitted');
+  assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1, 'the turn still closes');
+  assert.deepStrictEqual(calls, []);
 
-  await flush(120); // the carry window is over
+  // a regular turn in this state is ignored too
   events.length = 0;
   bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
-  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا خیلی خوبه، نه؟' } } });
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا چطوره' } } });
   ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
-  await flush(150);
+  await flush(700);
   assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0);
+
+  // free chat on: every turn is addressed; a stop phrase ends it and turns free chat off
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'freeMode', on: true }));
+  assert.ok(events.some((e) => e.type === 'freeMode' && e.on === true));
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا چطوره' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(60);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'free chat answers without the wake word');
+
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'خدافظ' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(60);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, 'the goodbye itself is still spoken');
+  assert.ok(events.some((e) => e.type === 'freeMode' && e.on === false), 'the stop phrase turns free chat off');
+
+  // now free chat is off and no session is open: plain speech is ignored again
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'امروز هوا چطوره' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(700);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 0, 'speech without the name is ignored once free chat and the session are closed');
   assert.strictEqual(events.filter((e) => e.type === 'turnComplete').length, 1);
+});
+
+test('conversation: «سلام» opens the session with no name, and a typed stop phrase closes it', async () => {
+  const { bridge, events, calls } = makeBridge();
+  bridge.start();
+  const ws = FakeWS.last;
+  ws.emit('open');
+  ws.push({ setupComplete: {} });
+  await flush();
+
+  // «سلام» now calls JARVIS and opens the conversation
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'سلام' } } });
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(60);
+  assert.strictEqual(events.filter((e) => e.type === 'audio').length, 1, '«سلام» is answered');
+  assert.ok(events.some((e) => e.type === 'session' && e.open === true), '«سلام» opens the session');
+
+  // a tool call in the next segment runs without any wake word
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'activityStart' }));
+  ws.push({ serverContent: { inputTranscription: { text: 'صدا رو کم کن' } } });
+  ws.push({ toolCall: { functionCalls: [{ name: 'run_command', args: { command: 'صدا رو کم کن' }, id: 's1' }] } });
+  await flush(60);
+  assert.deepStrictEqual(calls, ['صدا رو کم کن']);
+
+  // a typed stop phrase ends the conversation
+  events.length = 0;
+  bridge.handleClient(JSON.stringify({ type: 'text', text: 'تمام' }));
+  assert.ok(ws.sent.some((m) => m.clientContent && m.clientContent.turns[0].parts[0].text === 'تمام'), 'the typed message is forwarded');
+  ws.push({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await flush(60);
+  assert.ok(events.some((e) => e.type === 'session' && e.open === false), 'the typed stop phrase closes the session');
 });
 
 test('wake hold: model audio waits while no transcript exists yet, then a late «جارویس» lets it through', async () => {

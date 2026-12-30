@@ -7,7 +7,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const engine = require('./lib/engine');
 const sys = require('./lib/system');
 const wsLib = require('./lib/ws');
@@ -15,7 +15,7 @@ const live = require('./lib/live');
 const agent = require('./lib/agent');
 const proxyLib = require('./lib/proxy');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const PORT = parseInt(process.env.JARVIS_PORT || '8765', 10);
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -67,6 +67,18 @@ function baseReply(text) {
 
 async function executePlan(plan) {
   switch (plan.type) {
+    case 'close_app': {
+      var capp = plan.app || {};
+      // JARVIS must never close itself in any way.
+      if (plan.self || capp.id === 'jarvis') {
+        return { ok: true, reply: 'خودمو نمی‌بندم! من هیچ‌وقت خودم یا سرورم رو نمی‌بندم؛ اگه می‌خوای پنجره‌م بسته بشه، خودت ضربدر بالای پنجره رو بزن.', action: 'close_app', refused: true };
+      }
+      var cl = await sys.closeApp(capp);
+      if (cl.error === 'not-windows') return { ok: false, reply: 'بستن برنامه‌ها فقط روی ویندوز فعاله.', action: 'close_app' };
+      if (!cl.ok) return { ok: false, reply: 'نتونستم پنجره‌های «' + (capp.label || 'برنامه') + '» رو ببندم.', action: 'close_app' };
+      if (!cl.closed) return { ok: false, reply: 'پنجره‌ای از «' + (capp.label || 'برنامه') + '» باز نبود که ببندم.', action: 'close_app' };
+      return { ok: true, reply: '«' + (capp.label || 'برنامه') + '» رو بستم (' + faNum(cl.closed) + ' پنجره).', action: 'close_app' };
+    }
     case 'empty':
       return { ok: false, reply: 'چیزی نشنیدم؛ یه بار دیگه بگو.', action: null };
     case 'greeting':
@@ -342,6 +354,171 @@ function handleUpgrade(req, socket, head) {
   }
 }
 
+// ------------------------------------------------------------------ top-center orb overlay
+
+// When the main window is minimized or closed, a small always-on-top «JARVIS Orb» panel opens at the
+// top-center of the screen. It runs in a small Chrome/Edge app window served by this server and talks
+// to the main page through BroadcastChannel (mirror mode) or runs its own Live bridge (voice mode).
+var ORB_W = 340, ORB_H = 410;
+var WIN_PS1 = path.join(__dirname, 'tools', 'win.ps1');
+var overlay = { orb: null, orbId: null, mainVisible: true, timer: null, child: null };
+
+function findBrowserExe() {
+  var pf = process.env.ProgramFiles || 'C:\\Program Files';
+  var pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  var local = process.env.LOCALAPPDATA || '';
+  var list = [
+    path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe')
+  ];
+  if (local) list.push(path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  list.push(path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+  list.push(path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+  for (var i = 0; i < list.length; i++) {
+    try { if (fs.existsSync(list[i])) return list[i]; } catch (e) {}
+  }
+  return '';
+}
+
+// Optional troubleshooting: set JARVIS_WINLOG to a file path to log every window-helper run there.
+function winLog(action, text) {
+  var file = process.env.JARVIS_WINLOG;
+  if (!file) return;
+  try { fs.appendFileSync(file, new Date().toISOString() + ' ' + action + ' ' + text + '\n'); } catch (e) {}
+}
+
+function runWinHelper(action, timeoutMs, extra) {
+  return new Promise(function (resolve) {
+    if (process.platform !== 'win32' || !fs.existsSync(WIN_PS1)) {
+      winLog(action, 'skip platform=' + process.platform + ' ps1=' + fs.existsSync(WIN_PS1));
+      resolve({ ok: false, out: '' });
+      return;
+    }
+    try {
+      var args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', WIN_PS1, '-Action', action].concat(extra || []);
+      execFile('powershell.exe', args, { timeout: timeoutMs || 12000, windowsHide: true, maxBuffer: 262144 }, function (err, stdout, stderr) {
+        var out = String(stdout || '').trim();
+        winLog(action, 'err=' + (err ? (err.message + ' code=' + err.code + ' killed=' + err.killed + ' signal=' + err.signal) : 'none') + ' out=' + JSON.stringify(out) + ' stderr=' + JSON.stringify(String(stderr || '').trim().slice(0, 300)));
+        resolve({ ok: !err, out: out });
+      });
+    } catch (e) { winLog(action, 'throw ' + (e && e.message)); resolve({ ok: false, out: '' }); }
+  });
+}
+
+// Starts the browser as its own GUI process. windowsHide stays off for GUI apps: with it, a freshly started
+// Chrome creates its first window hidden.
+function spawnBrowser(file, args) {
+  try {
+    var c = spawn(file, args || [], { detached: true, stdio: 'ignore', windowsHide: false });
+    c.on('error', function () {});
+    c.unref();
+    return c;
+  } catch (e) { return null; }
+}
+
+function closeOrbWindow() {
+  overlay.orb = null;
+  overlay.orbId = null;
+  overlay.child = null;
+  if (process.platform === 'win32') runWinHelper('close-orb', 8000);
+}
+
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+async function spawnOrb(mode) {
+  if (process.platform !== 'win32') return false;
+  var exe = findBrowserExe();
+  if (!exe) return false;
+  // close any previous orb window first so only one panel exists, then open the new one and pin it.
+  // Detach it before closing, so the closing panel's own "closed" report is not taken for an unexpected vanish.
+  overlay.orb = null;
+  overlay.orbId = null;
+  overlay.child = null;
+  await runWinHelper('close-orb', 6000);
+  if (overlay.mainVisible) return false; // the main window came back while we were cleaning up
+  var id = String(Date.now()) + '-' + Math.floor(Math.random() * 1000);
+  var url = 'http://127.0.0.1:' + PORT + '/orb.html?mode=' + encodeURIComponent(mode) + '&id=' + encodeURIComponent(id);
+  var args = ['--app=' + url, '--window-size=' + ORB_W + ',' + ORB_H];
+  winLog('spawn', 'mode=' + mode + ' id=' + id);
+  overlay.orb = mode;
+  overlay.orbId = id;
+  overlay.child = spawnBrowser(exe, args);
+  runWinHelper('pin', 14000, ['-WaitMs', '5000']).then(async function (r) {
+    // A Chrome that is still shutting down after its last window closed can swallow the first launch,
+    // so when no panel was found, launch once more (only if this orb is still the one we want).
+    if (r.ok && /^pinned/.test(r.out)) return;
+    await wait(500);
+    if (overlay.orbId !== id || overlay.mainVisible) return;
+    overlay.child = spawnBrowser(exe, args);
+    runWinHelper('pin', 14000, ['-WaitMs', '5000']);
+  });
+  return true;
+}
+
+function overlayClearTimer() {
+  if (overlay.timer) { clearTimeout(overlay.timer); overlay.timer = null; }
+}
+
+function overlaySchedule(mode, delay) {
+  overlayClearTimer();
+  overlay.timer = setTimeout(function () {
+    overlay.timer = null;
+    if (overlay.mainVisible) return;
+    if (overlay.orb === mode) return;
+    spawnOrb(mode);
+  }, delay);
+  if (overlay.timer.unref) overlay.timer.unref();
+}
+
+// page: 'main' | 'orb'.  main events: visible | hidden | bye | active.
+function overlayEvent(page, event, id) {
+  winLog('event', page + ':' + event + ' id=' + (id || '-') + ' current=' + (overlay.orbId || '-') + ' orb=' + (overlay.orb || '-') + ' mainVisible=' + overlay.mainVisible);
+  if (page === 'orb') {
+    // only the orb window that is still current may report itself closed (an old one closing during a hand-over is ignored)
+    if (event === 'closed' && (!id || id === overlay.orbId)) {
+      overlay.orb = null;
+      overlay.orbId = null;
+      overlay.child = null;
+      // The panel vanished while the main window is still away (crash, accidental close): bring it back after a pause.
+      // A normal restore makes the main page visible first, which cancels this pending timer.
+      if (!overlay.mainVisible) overlaySchedule('mirror', 2500);
+    }
+    return { ok: true };
+  }
+  if (event === 'visible') {
+    overlay.mainVisible = true;
+    overlayClearTimer();
+    if (overlay.orb) closeOrbWindow();
+  } else if (event === 'hidden') {
+    overlay.mainVisible = false;
+    overlaySchedule('mirror', 700);
+  } else if (event === 'bye') {
+    if (overlay.mainVisible) return { ok: true };
+    // the stop phrase closed the conversation while the window is away: hand over to the voice orb
+    overlaySchedule(aiStatus().ok ? 'voice' : 'mirror', 1400);
+  } else if (event === 'active') {
+    // JARVIS was called again while hidden: cancel a pending hand-over to the voice orb
+    overlayClearTimer();
+  } else {
+    return { ok: false, error: 'bad-event' };
+  }
+  return { ok: true, orb: overlay.orb, mainVisible: overlay.mainVisible };
+}
+
+async function overlayRestore() {
+  // called when the orb is clicked: bring the main window back (or reopen it if it was closed)
+  var r = await runWinHelper('restore-main', 8000);
+  if (r.ok && /^restored/.test(r.out)) return { ok: true, how: 'restored' };
+  var exe = findBrowserExe();
+  if (exe) {
+    spawnBrowser(exe, ['--app=http://127.0.0.1:' + PORT + '/?main=1', '--window-size=1100,820']);
+    // a fresh Chrome remembers the last window size (often the small orb), so make sure the main window is full-sized
+    await runWinHelper('frame-main', 12000, ['-WaitMs', '7000']);
+    return { ok: true, how: 'reopened' };
+  }
+  return { ok: false, error: 'no-browser' };
+}
+
 // ------------------------------------------------------------------ server
 
 var quitting = false;
@@ -379,6 +556,27 @@ var server = http.createServer(async function (req, res) {
         plan: plan.type,
         detail: result.detail || null
       });
+      return;
+    }
+
+    if (pathname === '/api/overlay' && method === 'GET') {
+      sendJson(res, 200, { ok: true, orb: overlay.orb, mainVisible: overlay.mainVisible });
+      return;
+    }
+
+    if (pathname === '/api/overlay/event' && method === 'POST') {
+      var oraw = await readBody(req, 4096);
+      var odata = null;
+      try { odata = JSON.parse(oraw || '{}'); } catch (e) { odata = null; }
+      if (!odata || typeof odata !== 'object') { sendJson(res, 400, { ok: false, error: 'bad-body' }); return; }
+      var ores = overlayEvent(odata.page === 'orb' ? 'orb' : 'main', typeof odata.event === 'string' ? odata.event : '', typeof odata.id === 'string' ? odata.id : '');
+      sendJson(res, 200, ores);
+      return;
+    }
+
+    if (pathname === '/api/overlay/restore' && method === 'POST') {
+      var orest = await overlayRestore();
+      sendJson(res, 200, orest);
       return;
     }
 

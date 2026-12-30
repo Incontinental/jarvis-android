@@ -207,9 +207,106 @@ async function power(action) {
   return { ok: false, error: 'bad-action' };
 }
 
+// Windows whose title is one of JARVIS's own windows are never closed by closeApp.
+var CLOSE_SKIP_TITLES = ['JARVIS Orb', 'JARVIS برای ویندوز', 'JARVIS PC server'];
+var CLOSE_PROC_ALIASES = { calc: ['calculatorapp'], settings: ['systemsettings'], wmplayer: ['wmplayer', 'music.ui', 'video.ui'] };
+
+/** Politely closes the windows of an app (WM_CLOSE) and never touches JARVIS's own windows. */
+async function closeApp(app) {
+  var g = guard(); if (g) return g;
+  if (!app) return { ok: false, error: 'no-app' };
+  var terms = [];
+  var procs = [];
+  if (app.browser) {
+    terms = ['chrome', 'google chrome', 'msedge', 'microsoft edge', 'firefox', 'brave', 'opera'];
+    procs = ['chrome', 'msedge', 'firefox', 'brave', 'opera'];
+  } else if (app.terms && app.terms.indexOf('*') >= 0) {
+    terms = ['*'];
+  } else {
+    (app.terms || []).forEach(function (t) { terms.push(t); });
+    (app.names || []).forEach(function (t) { terms.push(t); });
+    (app.exes || []).forEach(function (x) { procs.push(String(x).replace(/\.exe$/i, '').toLowerCase()); });
+    var aliases = CLOSE_PROC_ALIASES[app.id] || [];
+    aliases.forEach(function (x) { procs.push(x); });
+  }
+  var uniq = function (list) {
+    var out = [];
+    list.forEach(function (x) {
+      var v = clean(x).toLowerCase();
+      if (!v && terms !== list) return;
+      if (!v || v.length > 60 || out.indexOf(v) >= 0) return;
+      out.push(v);
+    });
+    return out.slice(0, 24);
+  };
+  terms = uniq(terms);
+  procs = uniq(procs);
+  if (!terms.length && !procs.length) return { ok: false, error: 'no-target' };
+  var script = [
+    '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8',
+    'Add-Type -TypeDefinition @"',
+    'using System;',
+    'using System.Text;',
+    'using System.Diagnostics;',
+    'using System.Runtime.InteropServices;',
+    'public static class JvClose {',
+    '  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);',
+    '  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);',
+    '  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);',
+    '  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);',
+    '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
+    '  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr w, IntPtr l);',
+    '  public static int CloseMatching(string[] terms, string[] procs, string[] skip) {',
+    '    int n = 0;',
+    '    EnumWindows(delegate(IntPtr h, IntPtr l) {',
+    '      if (!IsWindowVisible(h)) return true;',
+    '      StringBuilder tb = new StringBuilder(512); GetWindowText(h, tb, 512);',
+    '      string title = tb.ToString();',
+    '      if (title.Length == 0) return true;',
+    '      StringBuilder cb = new StringBuilder(256); GetClassName(h, cb, 256);',
+    '      string cls = cb.ToString();',
+    '      if (cls == "ConsoleWindowClass" || cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return true;',
+    '      string low = title.ToLowerInvariant();',
+    '      for (int i = 0; i < skip.Length; i++) { string s = skip[i].ToLowerInvariant(); if (s.Length > 0 && (low == s || low.StartsWith(s + " ") || low.StartsWith(s + " -"))) return true; }',
+    '      string pname = "";',
+    '      try { uint pid; GetWindowThreadProcessId(h, out pid); if (pid != 0) pname = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch (Exception) {}',
+    '      bool hit = false;',
+    '      for (int i = 0; i < terms.Length && !hit; i++) { string t = terms[i].ToLowerInvariant(); if (t == "*") hit = true; else if (t.Length > 0 && low.Contains(t)) hit = true; }',
+    '      for (int i = 0; i < procs.Length && !hit; i++) { if (procs[i].Length > 0 && pname == procs[i]) hit = true; }',
+    '      if (hit) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); n++; }',
+    '      return true;',
+    '    }, IntPtr.Zero);',
+    '    return n;',
+    '  }',
+    '}',
+    '"@',
+    '$terms = @($env:JARVIS_CLOSE_TERMS.Split([char]10) | Where-Object { $_.Trim().Length -gt 0 })',
+    '$procs = @($env:JARVIS_CLOSE_PROCS.Split([char]10) | Where-Object { $_.Trim().Length -gt 0 })',
+    '$skip = @($env:JARVIS_CLOSE_SKIP.Split([char]10) | Where-Object { $_.Trim().Length -gt 0 })',
+    'Write-Output ([JvClose]::CloseMatching($terms, $procs, $skip))'
+  ].join('\n');
+  var env = Object.assign({}, process.env, {
+    JARVIS_CLOSE_TERMS: terms.join('\n'),
+    JARVIS_CLOSE_PROCS: procs.join('\n'),
+    JARVIS_CLOSE_SKIP: CLOSE_SKIP_TITLES.join('\n')
+  });
+  return new Promise(function (resolve) {
+    try {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { timeout: 25000, windowsHide: true, env: env, maxBuffer: 1024 * 1024 }, function (err, stdout, stderr) {
+        if (err) { resolve({ ok: false, error: String(err.message || err) }); return; }
+        var n = parseInt(String(stdout || '').trim(), 10);
+        if (isNaN(n)) { resolve({ ok: false, error: String(stderr || 'bad-output') }); return; }
+        resolve({ ok: true, closed: n });
+      });
+    } catch (e) { resolve({ ok: false, error: String(e && e.message || e) }); }
+  });
+}
+
 module.exports = {
   IS_WIN: IS_WIN,
   openApp: openApp,
+  closeApp: closeApp,
   openUrl: openUrl,
   volume: volume,
   media: media,

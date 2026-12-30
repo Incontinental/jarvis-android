@@ -17,13 +17,14 @@
 
   var PHASES = {
     idle: ['شنونده خاموشه', 'برای شروع دکمهٔ «روشن کردن شنونده» رو بزن.'],
-    wake: ['شنونده فعاله', 'کافیه بگی «جارویس»؛ بعدش دستورت رو بگو.'],
+    wake: ['شنونده فعاله', 'بگو «جارویس»، «سلام»، «jj.iq»، «دستیار» یا «wake up» و بعد دستورت رو بگو.'],
     command: ['بگو چی لازم داری…', 'مثلاً «کروم رو باز کن» یا «صدا رو کم کن».'],
     processing: ['دارم انجام می‌دم…', 'یه لحظه صبر کن.'],
     speaking: ['دارم جواب می‌دم…', 'جواب رو برات می‌خونم.'],
     connecting: ['دارم به دستیار هوشمند وصل می‌شم…', 'یه لحظه صبر کن…'],
-    ailistening: ['هوش مصنوعی فعاله', 'کافیه بگی «جارویس» و بعد دستورت رو بگو.'],
-    aifree: ['حالت گفتگوی آزاد روشنه', 'هر چی بگی می‌شنوم و انجام می‌دم؛ لازم نیست «جارویس» بگی.'],
+    ailistening: ['هوش مصنوعی فعاله', 'بگو «جارویس»، «سلام»، «jj.iq»، «دستیار» یا «wake up»؛ بعدش مکالمه باز می‌مونه.'],
+    aiopen: ['مکالمه بازه', 'هر چی بگی جواب می‌دم؛ برای بستن بگو «تمام»، «خاموش»، «پایان» یا «خدافظ».'],
+    aifree: ['حالت گفتگوی آزاد روشنه', 'هر چی بگی می‌شنوم و انجام می‌دم؛ لازم نیست «جارویس» بگی. برای بستن بگو «تمام» یا «خدافظ».'],
     aitalking: ['می‌شنوم…', 'بعد از جملت جواب می‌دم.'],
     aiprocessing: ['دارم انجام می‌دم…', 'دستورت رو دارم اجرا می‌کنم.'],
     aispeaking: ['دارم جواب می‌دم…', 'صدای جارویس رو می‌شنوی.']
@@ -65,7 +66,8 @@
     aiConnecting: false,
     aiTalking: false,
     aiMic: false,
-    freeChat: false
+    freeChat: false,
+    sessionOpen: false
   };
 
   var current = null;
@@ -82,6 +84,100 @@
   var aiLastError = null;
   var aiTurn = null;
   var aiUserPref = true;
+
+  // --- top-center orb overlay + BroadcastChannel relay (only when the page is the main app window, ?main=1) ---
+  var IS_MAIN = /[?&]main=1(?:&|$)/.test(window.location.search);
+  var orbCh = (typeof window.BroadcastChannel === 'function') ? new window.BroadcastChannel('jarvis-orb') : null;
+  var orbLevel = 0;
+  var orbLastPostAt = 0;
+  var orbVoiceBrain = false; // the orb page took over the AI (main window gone) → this page stops its own Live session
+
+  function overlaySignal(ev) {
+    if (!IS_MAIN) return;
+    var body = JSON.stringify({ page: 'main', event: ev });
+    try {
+      if (ev !== 'visible' && navigator.sendBeacon) navigator.sendBeacon('/api/overlay/event', new Blob([body], { type: 'application/json' }));
+      else fetch('/api/overlay/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, keepalive: true }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function orbStateMsg() {
+    var phase = derivePhase();
+    return {
+      type: 'state', from: 'main', phase: phase, level: orbLevel,
+      speaking: !!state.speaking, talking: !!(state.aiTalking || state.aiMic),
+      session: !!state.sessionOpen, freeChat: !!state.freeChat,
+      ai: !!state.aiMode, connected: !!state.aiMode && !state.aiConnecting,
+      hidden: document.visibilityState === 'hidden',
+      title: PHASES[phase][0], hint: PHASES[phase][1], ts: Date.now()
+    };
+  }
+
+  function relayOrb(force) {
+    if (!orbCh) return;
+    if (!force && Date.now() - orbLastPostAt < 70) return;
+    orbLastPostAt = Date.now();
+    try { orbCh.postMessage(orbStateMsg()); } catch (e) {}
+  }
+
+  function relayLevel(level) {
+    orbLevel = Math.max(0, Math.min(1, Number(level) || 0));
+    relayOrb(false);
+  }
+
+  function pauseAiForOrb() {
+    // the orb became the voice brain: let go of the mic and the Live session without changing the user's AI preference
+    clearTimeout(aiRetryTimer);
+    aiRetryTimer = 0;
+    stopAiController();
+    state.aiConnecting = false;
+    state.aiMic = false;
+    state.aiTalking = false;
+    state.speaking = false;
+    state.sessionOpen = false;
+    state.transcript = '';
+    aiTurn = null;
+    render();
+  }
+
+  function resumeAiFromOrb() {
+    orbVoiceBrain = false;
+    if (state.aiMode && aiUserPref && Live && Live.supported() && !liveCtl) startAiController();
+  }
+
+  function initOrbBridge() {
+    if (!IS_MAIN || !orbCh) return;
+    orbCh.onmessage = function (ev) {
+      var m = ev && ev.data;
+      if (!m || typeof m !== 'object') return;
+      if (m.type === 'hello') { relayOrb(true); return; }
+      if (m.type === 'orb') {
+        if (m.brain) {
+          if (!orbVoiceBrain) { orbVoiceBrain = true; pauseAiForOrb(); }
+        } else if (orbVoiceBrain) {
+          resumeAiFromOrb();
+        }
+        relayOrb(true);
+      }
+    };
+    function onHidden() { overlaySignal('hidden'); }
+    function onVisible() {
+      if (document.visibilityState !== 'visible') return;
+      overlaySignal('visible');
+      if (orbVoiceBrain) resumeAiFromOrb();
+      relayOrb(true);
+    }
+    window.addEventListener('pagehide', onHidden);
+    window.addEventListener('beforeunload', onHidden);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') onHidden(); else onVisible();
+    });
+    window.addEventListener('pageshow', onVisible);
+    window.addEventListener('focus', function () { if (document.visibilityState === 'visible') overlaySignal('visible'); });
+    overlaySignal('visible');
+    setInterval(function () { relayOrb(true); }, 450);
+    relayOrb(true);
+  }
 
   // ------------------------------------------------------------------ small helpers
 
@@ -105,7 +201,9 @@
       if (state.aiTalking) return 'aitalking';
       if (state.busy) return 'aiprocessing';
       if (state.aiConnecting || !state.aiMic) return 'connecting';
-      return state.freeChat ? 'aifree' : 'ailistening';
+      if (state.freeChat) return 'aifree';
+      if (state.sessionOpen) return 'aiopen';
+      return 'ailistening';
     }
     if (state.busy) return 'processing';
     if (state.speaking) return 'speaking';
@@ -565,6 +663,7 @@
     state.aiMic = false;
     state.speaking = false;
     state.busy = false;
+    state.sessionOpen = false;
     stopAiController();
     clearTimeout(aiTurnTimer);
     aiTurn = null;
@@ -582,12 +681,13 @@
 
   function startAiController() {
     stopAiController();
-    if (!state.aiMode || !Live) return;
+    if (!state.aiMode || orbVoiceBrain || !Live) return;
     state.aiConnecting = true;
     state.aiMic = false;
     state.speaking = false;
     state.aiTalking = false;
     state.busy = false;
+    state.sessionOpen = false;
     state.transcript = '';
     aiTurn = null;
     render();
@@ -600,9 +700,24 @@
         clearNotice();
         render();
       },
-      onListening: function (on) { if (!state.aiMode) return; state.aiMic = !!on; render(); },
-      onTalking: function (on) { if (!state.aiMode) return; state.aiTalking = !!on; render(); },
-      onSpeaking: function (on) { if (!state.aiMode) return; state.speaking = !!on; render(); },
+      onListening: function (on) { if (!state.aiMode) return; state.aiMic = !!on; render(); relayOrb(true); },
+      onTalking: function (on) { if (!state.aiMode) return; state.aiTalking = !!on; render(); relayOrb(true); },
+      onSpeaking: function (on) { if (!state.aiMode) return; state.speaking = !!on; render(); relayOrb(true); },
+      onLevel: function (level) { if (!state.aiMode) return; relayLevel(level); },
+      onSession: function (open) {
+        if (!state.aiMode) return;
+        state.sessionOpen = !!open;
+        // hidden window: opening cancels a pending orb hand-over; closing (stop phrase) hands over to the orb
+        if (open) overlaySignal('active'); else overlaySignal('bye');
+        render();
+        relayOrb(true);
+      },
+      onFreeMode: function (on) {
+        state.freeChat = !!on;
+        saveFreePref();
+        render();
+        relayOrb(true);
+      },
       onUserText: function (ev) {
         if (!state.aiMode) return;
         var turn = ensureAiTurn();
@@ -671,13 +786,13 @@
     if (notice) setNotice(notice, false); else render();
     aiRetryTimer = setTimeout(function () {
       aiRetryTimer = 0;
-      if (!state.aiMode) return;
+      if (!state.aiMode || orbVoiceBrain) return;
       startAiController();
     }, delay);
   }
 
   function handleAiClosed(info) {
-    if (!state.aiMode) return;
+    if (!state.aiMode || orbVoiceBrain) return;
     state.aiConnecting = true;
     state.aiMic = false;
     state.aiTalking = false;
@@ -886,6 +1001,7 @@
     initVoices();
     document.addEventListener('pointerdown', unlockAudio, true);
     document.addEventListener('keydown', unlockAudio, true);
+    initOrbBridge();
 
     fetch('/api/state')
       .then(function (r) { return r.json(); })

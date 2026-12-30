@@ -26,6 +26,13 @@ function isDangerousPs(command) {
   if (/\b(format-volume|clear-disk|remove-partition|initialize-disk|diskpart|bcdedit|vssadmin|wbadmin|takeown)\b/i.test(s)) return 'عملیات سطح دیسک یا سیستم';
   if (/\bcipher(\.exe)?\s+\/w/i.test(s)) return 'عملیات سطح دیسک یا سیستم';
   if (/\b(shutdown(\.exe)?|restart-computer|stop-computer)\b/i.test(s)) return 'خاموش یا ری‌استارت کردن (باید از run_command استفاده شود)';
+  // Closing apps/processes is only allowed through run_command («X رو ببند»), which protects JARVIS itself.
+  if (/\b(stop-process|spps|taskkill|tskill|pkill|pskill|kill)\b|\.kill\s*\(|\.closemainwindow\s*\(|\.terminate\s*\(|process\.(kill|exit)\s*\(|invoke-cimmethod[^\n]*terminate/i.test(s)) return 'بستن پروسه‌ها یا برنامه‌ها (برای بستن برنامه از run_command با «X رو ببند» استفاده کن)';
+  if (/\bwmic(\.exe)?\b[^\n]*\b(delete|terminate|call)\b/i.test(s)) return 'بستن پروسه‌ها یا برنامه‌ها (برای بستن برنامه از run_command با «X رو ببند» استفاده کن)';
+  if (/\s-(enc|encodedcommand|ec|e)\b|frombase64string|::\s*create\s*\(/i.test(s)) return 'اجرای کد پنهان‌شده یا داینامیک';
+  if (/api\/quit\b/i.test(s)) return 'بستن سرور جارویس';
+  if (/\b(remove-item|rmdir|rd|del|erase|ri|move-item|mv|rename-item|rni|ren|set-content|add-content|out-file|copy-item|cpi|clear-content|tee-object)\b/i.test(s) && /jarvispc/i.test(s)) return 'تغییر یا حذف فایل‌های برنامهٔ جارویس';
+  if (/\bjarvispc\b/i.test(s) && /(>|>>|\bset-content\b|\bout-file\b)/i.test(s)) return 'تغییر یا حذف فایل‌های برنامهٔ جارویس';
   if (/gemini\.key|\.jarvis[\\/]|keystore\.properties|id_rsa|\.ssh[\\/]/i.test(s)) return 'فایل‌های کلید و رمز';
   if (/\b(invoke-expression|iex)\b/i.test(s)) return 'اجرای کد دانلودشده';
   if (/\b(remove-item|rmdir|rd|del|erase|rm)\b/i.test(s) && /(-recurse\b|\/s\b)/i.test(s) && /(c:\\windows|c:\\users|system32|\$env:(systemroot|windir|userprofile)|\$home)\b/i.test(s)) return 'پاک کردن پوشهٔ سیستمی یا پوشهٔ کاربر';
@@ -183,11 +190,23 @@ function parseKeyCombo(combo) {
   return { mods: mods, keyVk: keyVk };
 }
 
+// Key combinations that close the focused window/tab/app: JARVIS must never close itself with them either.
+function isCloseCombo(parsed) {
+  if (!parsed || parsed.error) return false;
+  const mods = parsed.mods.map(function (m) { return m.name === 'control' ? 'ctrl' : (m.name === 'windows' ? 'win' : m.name); }).sort().join('+');
+  const vk = parsed.keyVk;
+  if (mods === 'alt' && vk === 0x73) return true; // alt+f4
+  if (mods === 'ctrl' && (vk === 0x57 || vk === 0x51 || vk === 0x73)) return true; // ctrl+w / ctrl+q / ctrl+f4
+  if (mods === 'ctrl+shift' && vk === 0x57) return true; // ctrl+shift+w
+  return false;
+}
+
 function pressKeys(combo) {
   return new Promise(function (resolve) {
     if (process.platform !== 'win32') { resolve({ ok: false, reply: 'زدن کلید فقط روی ویندوز فعاله.' }); return; }
     const parsed = parseKeyCombo(combo);
     if (parsed.error) { resolve({ ok: false, reply: parsed.error + ' مثال: enter، tab، ctrl+c، ctrl+v، alt+tab، win+d.' }); return; }
+    const closing = isCloseCombo(parsed);
     const seq = [];
     parsed.mods.forEach(function (m) { seq.push(m.vk + ':0'); });
     seq.push(parsed.keyVk + ':0');
@@ -197,16 +216,24 @@ function pressKeys(combo) {
       "Add-Type -TypeDefinition @\"",
       "using System;",
       "using System.Runtime.InteropServices;",
+      "using System.Text;",
       "public static class JvKeys {",
       "  [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);",
+      "  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();",
+      "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);",
       "  public static void Send(int vk, uint flags) { keybd_event((byte)vk, 0, flags, UIntPtr.Zero); }",
+      "  public static string Title() { StringBuilder sb = new StringBuilder(512); GetWindowText(GetForegroundWindow(), sb, 512); return sb.ToString(); }",
       "}",
       "\"@",
+      "if ($env:JARVIS_PS_CLOSE -eq '1') {",
+      "  $ft = [JvKeys]::Title()",
+      "  if ($ft -match 'JARVIS') { Write-Output ('JARVIS-BLOCKED:' + $ft); exit 3 }",
+      "}",
       "$seq = $env:JARVIS_PS_KEYS.Split(',')",
       "foreach ($s in $seq) { $p = $s.Split(':'); [JvKeys]::Send([int]$p[0], [uint32]$p[1]); Start-Sleep -Milliseconds 35 }",
       "Write-Output 'کلیدها زده شد.'"
     ].join('\n');
-    const env = Object.assign({}, process.env, { JARVIS_PS_KEYS: seq.join(',') });
+    const env = Object.assign({}, process.env, { JARVIS_PS_KEYS: seq.join(','), JARVIS_PS_CLOSE: closing ? '1' : '0' });
     let child;
     try {
       child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
@@ -221,7 +248,9 @@ function pressKeys(combo) {
     child.stderr.on('data', function (d) { out += d.toString('utf8'); });
     child.on('error', function () { finish(false, 'نتونستم ابزار کلید رو اجرا کنم.'); });
     child.on('close', function (code) {
-      if (code === 0) finish(true, 'کلید «' + String(combo).trim() + '» زده شد.');
+      if (code === 3 && out.indexOf('JARVIS-BLOCKED') >= 0) {
+        finish(false, 'پنجرهٔ فعال خودِ جارویسه و اجازه نمی‌دم بسته بشه؛ اول یه پنجرهٔ دیگه رو فعال کن.');
+      } else if (code === 0) finish(true, 'کلید «' + String(combo).trim() + '» زده شد.');
       else finish(false, 'زدن کلید انجام نشد' + (out.trim() ? ': ' + clip(out.trim(), 300) : '.'));
     });
   });
@@ -302,6 +331,7 @@ module.exports = {
   runPowerShell: runPowerShell,
   typeText: typeText,
   parseKeyCombo: parseKeyCombo,
+  isCloseCombo: isCloseCombo,
   pressKeys: pressKeys,
   htmlToText: htmlToText,
   fetchUrl: fetchUrl
