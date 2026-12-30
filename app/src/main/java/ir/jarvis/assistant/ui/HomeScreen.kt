@@ -66,6 +66,7 @@ fun phaseTitle(phase: Phase): String = when (phase) {
     Phase.PROCESSING -> "دارم انجام می‌دم…"
     Phase.SPEAKING -> "دارم جواب می‌دم…"
     Phase.PAUSED -> "شنونده متوقفه"
+    Phase.MEDIA_WAIT -> "موسیقی در حال پخشه"
     else -> "شنونده خاموشه"
 }
 
@@ -75,6 +76,7 @@ fun phaseHint(phase: Phase): String = when (phase) {
     Phase.PROCESSING -> "یه لحظه صبر کن."
     Phase.SPEAKING -> "جواب رو برات می‌خونم."
     Phase.PAUSED -> "برای ادامه، دکمه پایین یا «شروع» توی اعلان رو بزن."
+    Phase.MEDIA_WAIT -> "برای اینکه صدا قطع و وصل نشه شنونده مکث کرد؛ تموم شد خودش ادامه می‌ده."
     else -> "برای بیدار شدن با صدا، شنونده رو روشن کن."
 }
 
@@ -235,7 +237,7 @@ fun HomeScreen(
 
         Spacer(Modifier.height(18.dp))
         Text(
-            "نسخه ۱.۰.۰ • پردازش روی خود گوشی",
+            "نسخه ۱.۱.۰ • پردازش روی خود گوشی",
             style = MaterialTheme.typography.labelSmall, color = TextFaint, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
         )
     }

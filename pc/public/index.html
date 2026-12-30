@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>JARVIS برای ویندوز</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+  <main class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><i></i></div>
+        <div>
+          <h1>JARVIS <small>برای ویندوز</small></h1>
+          <p class="version">نسخه ۱.۰.۰ • دستیار صوتی محلی روی همین کامپیوتر</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btnTts" class="chip on" type="button" aria-pressed="true">پاسخ صوتی</button>
+        <button id="btnHands" class="chip on" type="button" aria-pressed="true">شنونده همیشگی</button>
+        <button id="btnQuit" class="chip danger" type="button">بستن جارویس</button>
+      </div>
+    </header>
+
+    <section class="stage" aria-live="polite">
+      <div id="orb" class="orb" data-phase="idle">
+        <span class="ring r1"></span>
+        <span class="ring r2"></span>
+        <span class="ring r3"></span>
+        <span class="core"><span class="eye"></span></span>
+      </div>
+      <h2 id="phaseTitle" class="phase-title">شنونده خاموشه</h2>
+      <p id="phaseHint" class="phase-hint">برای شروع دکمهٔ «روشن کردن شنونده» رو بزن.</p>
+      <div id="transcript" class="transcript"></div>
+      <div class="actions">
+        <button id="btnMic" class="primary" type="button">روشن کردن شنونده</button>
+      </div>
+      <div id="notice" class="notice" role="status" hidden></div>
+    </section>
+
+    <form id="askForm" class="ask" autocomplete="off">
+      <input id="askInput" type="text" placeholder="یا دستورت رو تایپ کن؛ مثلاً «کروم رو باز کن»" maxlength="500" aria-label="متن دستور">
+      <button type="submit">اجرا</button>
+    </form>
+
+    <section class="panels">
+      <div class="panel">
+        <div class="panel-head">
+          <h3>گفتگو</h3>
+          <button id="btnClear" class="chip small" type="button">پاک کردن</button>
+        </div>
+        <ul id="log" class="log"></ul>
+        <p id="logEmpty" class="empty">هنوز چیزی نگفته‌ای. بگو «جارویس» یا «کمک».</p>
+      </div>
+      <div class="panel">
+        <h3>برای اینکه بهتر کار کنه</h3>
+        <ul class="tips">
+          <li>این صفحه رو توی <b>Chrome</b> یا <b>Edge</b> باز کن؛ تشخیص گفتار فارسی (Web Speech) فقط توی همین دو مرورگر کار می‌کنه.</li>
+          <li>بار اول که مرورگر اجازهٔ میکروفون خواست، «Allow» رو بزن.</li>
+          <li>تشخیص گفتار مرورگر به <b>اینترنت</b> نیاز داره؛ ولی دستورها روی همین کامپیوتر و از طریق سرور محلی <code dir="ltr">127.0.0.1</code> اجرا می‌شن و جایی فرستاده نمی‌شن.</li>
+          <li>برای جواب صوتی فارسی باید صدای فارسی روی ویندوز نصب باشه: <span dir="ltr">Settings → Time &amp; language → Language &amp; region → Add a language → فارسی → Speech</span></li>
+          <li>بگو «جارویس» و بعد دستورت رو بگو؛ مثلاً «جارویس، یوتیوب رو باز کن» یا «جارویس، صدا رو کم کن».</li>
+          <li>بگو «کمک» تا لیست کامل دستورها رو بگم. خاموش کردن کامپیوتر ۳۰ ثانیه فرصت لغو داره: «خاموشی رو لغو کن».</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>JARVIS PC • نسخه ۱.۰.۰</span>
+      <span>سرور محلی: <code dir="ltr">127.0.0.1:8765</code></span>
+    </footer>
+  </main>
+  <script src="/engine.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

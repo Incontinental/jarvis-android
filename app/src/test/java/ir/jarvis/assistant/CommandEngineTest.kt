@@ -143,6 +143,17 @@ class CommandEngineTest {
         assertTrue(Commands.findWake("جرویس").found)
         assertFalse(Commands.findWake("سلام خوبی").found)
         assertEquals("", Commands.findWake("جارویس").rest)
+        // v1.1.0: common recogniser spelling drift and two-token splits
+        assertTrue(Commands.findWake("چارویس").found)
+        assertTrue(Commands.findWake("جرویز").found)
+        assertTrue(Commands.findWake("جار ویس").found)
+        assertTrue(Commands.findWake("جا رویس").found)
+        assertEquals("", Commands.findWake("جا رویس").rest)
+        val split = Commands.findWake("جا رویس چراغ قوه رو روشن کن")
+        assertTrue(split.found)
+        assertEquals("چراغقوه رو روشن کن", split.rest)
+        val oneShot = Commands.findWake("سلام جارویس چراغ قوه رو روشن کن")
+        assertEquals("چراغقوه رو روشن کن", oneShot.rest)
     }
 
     @Test fun jalali() {

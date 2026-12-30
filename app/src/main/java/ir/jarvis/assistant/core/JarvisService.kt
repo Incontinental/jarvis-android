@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -32,7 +33,16 @@ import kotlinx.coroutines.launch
 
 /**
  * Always-on listener: a microphone foreground service that waits for the wake word, listens for one
- * command, executes it and speaks the reply. The next wake listen starts automatically.
+ * command, executes it and speaks the reply.
+ *
+ * Wake loop notes (v1.1.0):
+ *  - one [RecognizerSession] (one SpeechRecognizer instance) is reused turn after turn, so the
+ *    microphone is not created and torn down for every silence timeout;
+ *  - silence windows are extended and only a short pause separates two turns;
+ *  - while music / other audio is playing the listener steps aside instead of pulling audio focus
+ *    every few seconds, and resumes on its own when the audio stops;
+ *  - the wake word is acted on from final results (partials only give a buzz and wait), so a
+ *    one-breath «جارویس چراغ قوه رو روشن کن» is not executed half-way.
  */
 class JarvisService : Service() {
 
@@ -43,27 +53,31 @@ class JarvisService : Service() {
     private var tts: TtsController? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private var session: RecognizerSession? = null
+    /** Persistent recogniser for the wake loop (reused across turns). */
+    private var wakeSession: RecognizerSession? = null
+    /** Fresh recogniser for the command turn that follows the wake word. */
+    private var cmdSession: RecognizerSession? = null
     private var gen = 0
 
-    /** Wake listening is allowed (started by the user, not paused and not asleep). */
     private var active = false
-    /** User pressed pause in the notification. */
     private var pausedByUser = false
-    /** User said «خاموش شو»; stays paused until resumed from the app or notification. */
     private var sleeping = false
-    /** Offline was requested but the recogniser said the language is not available offline. */
     private var offlineUnavailable = false
     private var consecutiveErrors = 0
     private var commandAttempts = 0
 
     private var speakingToken = 0
-    private var commandTurnStart = 0L
-    private var wakePendingRunnable: Runnable? = null
+    private var lastShowAt = 0L
+    private var mediaActivePolls = 0
+    private var mediaIdleChecks = 0
+
     private var graceRunnable: Runnable? = null
     private var restartRunnable: Runnable? = null
     private var watchdogRunnable: Runnable? = null
+    private var mediaPollRunnable: Runnable? = null
+    private var mediaRunnable: Runnable? = null
     private var foregroundStarted = false
+    private var notifiedPhase: Phase? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -98,17 +112,17 @@ class JarvisService : Service() {
                 return START_NOT_STICKY
             }
             foregroundStarted = true
+            notifiedPhase = Phase.WAKE_LISTENING
         }
         if (!hasMicPermission()) {
             JarvisState.setNotice("دسترسی میکروفون داده نشده؛ شنونده نمی‌تونه کار کنه.")
-            JarvisState.setPhase(Phase.IDLE)
+            setPhase(Phase.IDLE)
             stopEverything()
             return START_NOT_STICKY
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             JarvisState.setNotice("سرویس تشخیص گفتار روی این گوشی در دسترس نیست. اپلیکیشن Google یا سرویس تشخیص گفتار گوشی رو نصب/فعال کن.")
-            JarvisState.setPhase(Phase.PAUSED)
-            updateNotification(Phase.PAUSED)
+            setPhase(Phase.PAUSED)
             return START_STICKY
         }
         val wasActive = active
@@ -135,8 +149,10 @@ class JarvisService : Service() {
     override fun onDestroy() {
         active = false
         cancelCallbacks()
-        session?.cancel()
-        session = null
+        wakeSession?.release()
+        wakeSession = null
+        cmdSession?.release()
+        cmdSession = null
         speakingToken++
         tts?.shutdown()
         tts = null
@@ -149,18 +165,39 @@ class JarvisService : Service() {
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------------ wake loop
+    // ------------------------------------------------------------------ helpers
 
     private fun cancelCallbacks() {
         gen++
-        wakePendingRunnable?.let { main.removeCallbacks(it) }
         graceRunnable?.let { main.removeCallbacks(it) }
         restartRunnable?.let { main.removeCallbacks(it) }
         watchdogRunnable?.let { main.removeCallbacks(it) }
-        wakePendingRunnable = null
+        mediaPollRunnable?.let { main.removeCallbacks(it) }
+        mediaRunnable?.let { main.removeCallbacks(it) }
         graceRunnable = null
         restartRunnable = null
         watchdogRunnable = null
+        mediaPollRunnable = null
+        mediaRunnable = null
+        mediaActivePolls = 0
+    }
+
+    private fun schedule(delay: Long, block: () -> Unit) {
+        val r = Runnable { block() }
+        restartRunnable = r
+        main.postDelayed(r, delay)
+    }
+
+    /** Ends the current wake turn and schedules the next one; the recogniser instance is kept. */
+    private fun scheduleNextWake(delay: Long) {
+        cancelCallbacks()
+        wakeSession?.abort()
+        schedule(delay) { if (active) beginWake() }
+    }
+
+    private fun releaseCmd() {
+        cmdSession?.release()
+        cmdSession = null
     }
 
     private fun wakeAliases(): List<String> {
@@ -171,66 +208,60 @@ class JarvisService : Service() {
 
     private fun effectiveOffline(): Boolean = JarvisState.prefs.offlineOnly && !offlineUnavailable
 
-    private fun initialWakeDelay(): Long = if (effectiveOffline()) 1100L else 350L
+    private fun wakeLanguage(): String = "fa-IR"
 
-    private fun schedule(delay: Long, block: () -> Unit) {
-        val r = Runnable { block() }
-        restartRunnable = r
-        main.postDelayed(r, delay)
-    }
+    private fun mediaPlaying(): Boolean = try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        am?.isMusicActive == true
+    } catch (t: Throwable) { false }
 
-    private fun scheduleRestart(delay: Long) {
-        cancelCallbacks()
-        session?.cancel()
-        session = null
-        schedule(delay) { if (active) beginWake() }
-    }
+    // ------------------------------------------------------------------ wake loop
 
     private fun beginWake() {
         if (!active) { setPhase(if (sleeping || pausedByUser) Phase.PAUSED else Phase.STOPPED); return }
         if (sleeping || pausedByUser) { setPhase(Phase.PAUSED); return }
+        if (JarvisState.prefs.pauseDuringMedia && mediaPlaying()) { enterMediaWait(); return }
         cancelCallbacks()
-        session?.cancel()
         val myGen = gen
-        val s = RecognizerSession(this)
-        session = s
+        val s = wakeSession ?: RecognizerSession(this).also { wakeSession = it }
         setPhase(Phase.WAKE_LISTENING)
 
-        // Wake hit handling shared by partial and final results.
-        fun onWake(rest: String, fromPartial: Boolean) {
-            if (myGen != gen) return
-            // cancel the grace timer if there is one
-            graceRunnable?.let { main.removeCallbacks(it) }
+        /** Ends this turn for good (keeps the recogniser for the next wake turn). */
+        fun endTurn() {
+            cancelCallbacks()
+            s.abort()
+        }
+
+        /** Switches from wake listening to the command turn after the wake word. */
+        fun graceTimeout() {
             graceRunnable = null
+            if (myGen != gen) return
+            if (JarvisState.phase.value != Phase.WAKE_LISTENING) return
+            endTurn()
+            beginCommand(0)
+        }
+
+        fun armGrace() {
+            graceRunnable?.let { main.removeCallbacks(it) }
+            val gr = Runnable { graceTimeout() }
+            graceRunnable = gr
+            main.postDelayed(gr, 2300L)
+        }
+
+        fun onWake(rest: String, fromFinal: Boolean) {
+            if (myGen != gen) return
+            onWakeHeard()
             val clean = rest.trim()
-            val strong = Commands.normalize(clean).count { it.isLetterOrDigit() } >= 3
-            if (strong && JarvisState.prefs.oneShot) {
-                cancelCallbacks()
-                session?.cancel()
-                session = null
-                vibrate()
-                handleCommand(clean)
-            } else if (fromPartial && !strong) {
-                // «جارویس…» heard in partials: give the user a short moment to continue speaking.
-                if (graceRunnable == null) {
-                    val gr = Runnable {
-                        graceRunnable = null
-                        if (myGen != gen) return@Runnable
-                        cancelCallbacks()
-                        session?.cancel()
-                        session = null
-                        vibrate()
-                        beginCommand(0)
-                    }
-                    graceRunnable = gr
-                    main.postDelayed(gr, 700L)
+            if (fromFinal) {
+                consecutiveErrors = 0
+                endTurn()
+                if (clean.isBlank()) {
+                    beginCommand(0)
+                } else if (JarvisState.prefs.oneShot && clean.count { it.isLetterOrDigit() } >= 2) {
+                    handleCommand(clean)
+                } else {
+                    beginCommand(0)
                 }
-            } else {
-                cancelCallbacks()
-                session?.cancel()
-                session = null
-                vibrate()
-                beginCommand(0)
             }
         }
 
@@ -238,55 +269,82 @@ class JarvisService : Service() {
             if (myGen != gen) return@wakePartial
             JarvisState.setPartial(text)
             val hit = Commands.findWake(text, wakeAliases())
-            if (hit.found) onWake(hit.rest, true)
+            if (hit.found) {
+                if (graceRunnable == null) {
+                    // First time the wake word shows up: buzz once, then let the user keep talking.
+                    vibrate()
+                    onWakeHeard()
+                }
+                // Wait for the final result; if the stream stays silent for a while, go to command mode.
+                armGrace()
+            }
         }
         s.onFinal = wakeFinal@{ text ->
             if (myGen != gen) return@wakeFinal
-            wakePendingRunnable?.let { main.removeCallbacks(it) }
-            wakePendingRunnable = null
             val hit = Commands.findWake(text, wakeAliases())
             if (hit.found) {
-                consecutiveErrors = 0
-                onWake(hit.rest, false)
+                graceRunnable?.let { main.removeCallbacks(it) }
+                graceRunnable = null
+                onWake(hit.rest, fromFinal = true)
             } else {
                 if (text.isNotBlank()) consecutiveErrors = 0
-                scheduleRestart(120L)
+                scheduleNextWake(if (text.isBlank()) 420L else 240L)
             }
         }
         s.onError = { code -> if (myGen == gen) onWakeError(code) }
         s.onRms = { rms -> JarvisState.setRms(rms) }
-        s.start(wakeLanguage(), effectiveOffline())
+        s.listen(
+            wakeLanguage(), effectiveOffline(),
+            completeSilenceMs = RecognizerSession.TUNING_WAKE_COMPLETE,
+            possiblySilenceMs = RecognizerSession.TUNING_WAKE_POSSIBLY
+        )
+
+        // Music / video started while we were waiting? Step aside quietly and come back later.
+        if (JarvisState.prefs.pauseDuringMedia) {
+            val poll = object : Runnable {
+                override fun run() {
+                    mediaPollRunnable = null
+                    if (myGen != gen) return
+                    mediaActivePolls = if (mediaPlaying()) mediaActivePolls + 1 else 0
+                    if (mediaActivePolls >= 2) { enterMediaWait(); return }
+                    mediaPollRunnable = this
+                    main.postDelayed(this, 800L)
+                }
+            }
+            mediaPollRunnable = poll
+            main.postDelayed(poll, 800L)
+        }
 
         val wd = Runnable {
+            watchdogRunnable = null
             if (myGen == gen && JarvisState.phase.value == Phase.WAKE_LISTENING) {
-                scheduleRestart(0L)
+                // A turn that never finished: recycle the recogniser and start over.
+                s.reset()
+                scheduleNextWake(0L)
             }
         }
         watchdogRunnable = wd
-        main.postDelayed(wd, 16000L)
+        main.postDelayed(wd, 22000L)
     }
 
-    private fun wakeLanguage(): String = "fa-IR"
-
     private fun onWakeError(code: Int) {
-        session?.cancel()
-        session = null
+        wakeSession?.abort()
         when (code) {
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                 JarvisState.setNotice("دسترسی میکروفون داده نشده؛ شنونده نمی‌تونه کار کنه.")
                 active = false
+                cancelCallbacks()
                 setPhase(Phase.PAUSED)
-                updateNotification(Phase.PAUSED)
             }
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                 if (JarvisState.prefs.offlineOnly && !offlineUnavailable) {
                     offlineUnavailable = true
                     JarvisState.setNotice("تشخیص گفتار آفلاین فارسی روی این گوشی نصب نیست؛ از حالت آنلاین استفاده می‌کنم.")
-                    scheduleRestart(200L)
+                    scheduleNextWake(200L)
                 } else {
                     consecutiveErrors++
                     JarvisState.setNotice("سرویس تشخیص گفتار فارسی در دسترس نیست. زبان فارسی رو در تنظیمات گفتار گوگل دانلود کن.")
-                    scheduleRestart(backoff())
+                    scheduleNextWake(backoff())
                 }
             }
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
@@ -297,21 +355,31 @@ class JarvisService : Service() {
                 } else {
                     JarvisState.setNotice("تشخیص گفتار به اینترنت نیاز داره یا سرویسش در دسترس نیست؛ دوباره تلاش می‌کنم.")
                 }
-                scheduleRestart(backoff())
+                scheduleNextWake(backoff())
             }
             SpeechRecognizer.ERROR_AUDIO -> {
                 consecutiveErrors++
                 JarvisState.setNotice("میکروفون در دسترس نیست؛ شاید برنامه دیگه‌ای ازش استفاده می‌کنه.")
-                scheduleRestart(backoff())
+                wakeSession?.reset()
+                scheduleNextWake(backoff())
             }
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart(600L)
-            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_CLIENT -> {
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                wakeSession?.reset()
+                scheduleNextWake(900L)
+            }
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                // Silence or noise: the normal case in an always-on listener. Reuse the recogniser
+                // and start the next turn almost immediately.
                 if (consecutiveErrors > 0) JarvisState.setNotice(null)
-                scheduleRestart(initialWakeDelay())
+                scheduleNextWake(220L)
+            }
+            SpeechRecognizer.ERROR_CLIENT -> {
+                wakeSession?.reset()
+                scheduleNextWake(450L)
             }
             else -> {
                 consecutiveErrors++
-                scheduleRestart(backoff())
+                scheduleNextWake(backoff())
             }
         }
     }
@@ -321,17 +389,64 @@ class JarvisService : Service() {
         return steps[(consecutiveErrors - 1).coerceIn(0, steps.size - 1)]
     }
 
+    // ------------------------------------------------------------------ media wait
+
+    private fun enterMediaWait() {
+        cancelCallbacks()
+        wakeSession?.abort()
+        mediaIdleChecks = 0
+        if (!active) return
+        setPhase(Phase.MEDIA_WAIT)
+        scheduleMediaPoll()
+    }
+
+    private fun scheduleMediaPoll() {
+        val r = Runnable {
+            mediaRunnable = null
+            if (!active || sleeping || pausedByUser) { if (active) setPhase(Phase.PAUSED); return@Runnable }
+            if (JarvisState.prefs.pauseDuringMedia && mediaPlaying()) {
+                mediaIdleChecks = 0
+            } else if (mediaIdleChecks < 1) {
+                mediaIdleChecks++
+            }
+            if (mediaIdleChecks >= 2) beginWake() else scheduleMediaPoll()
+        }
+        mediaRunnable = r
+        main.postDelayed(r, 1500L)
+    }
+
+    // ------------------------------------------------------------------ bring the app to the front
+
+    /** Shows the assistant screen over whatever is open when the wake word is heard. */
+    private fun onWakeHeard() {
+        if (!JarvisState.prefs.showOnWake) return
+        if (OverlayHelper.inForeground) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastShowAt < 2500L) return
+        lastShowAt = now
+        if (!OverlayHelper.canDrawOverlays(this)) {
+            JarvisState.setNotice("برای اینکه با گفتن «جارویس» صفحه برنامه روی گوشی ظاهر بشه، اجازه «نمایش روی برنامه‌های دیگه» رو بده.")
+            return
+        }
+        val i = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_SHOW_ON_WAKE
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        try { OverlayHelper.launch(this, i, null) } catch (t: Throwable) {}
+    }
+
     // ------------------------------------------------------------------ command session
 
     private fun beginCommand(attempt: Int) {
         if (!active || sleeping || pausedByUser) { setPhase(Phase.PAUSED); return }
+        if (JarvisState.prefs.pauseDuringMedia && mediaPlaying()) { enterMediaWait(); return }
         cancelCallbacks()
-        session?.cancel()
+        wakeSession?.abort()
+        releaseCmd()
         val myGen = gen
         val s = RecognizerSession(this)
-        session = s
+        cmdSession = s
         commandAttempts = attempt
-        commandTurnStart = SystemClock.elapsedRealtime()
         setPhase(Phase.COMMAND_LISTENING)
         JarvisState.setPartial("")
 
@@ -341,60 +456,62 @@ class JarvisService : Service() {
         }
         s.onFinal = cmdFinal@{ text ->
             if (myGen != gen) return@cmdFinal
-            cancelCallbacks()
-            session?.cancel()
-            session = null
             var clean = text.trim()
             val hit = Commands.findWake(clean, wakeAliases())
             if (hit.found) clean = hit.rest.trim()
+            cancelCallbacks()
+            releaseCmd()
             if (clean.isBlank()) {
-                retryCommandOrGiveUp(myGen, attempt)
+                if (attempt < 1 && active && !sleeping && !pausedByUser) {
+                    schedule(180L) { if (active) beginCommand(attempt + 1) }
+                } else {
+                    handleCommand("")
+                }
             } else {
                 handleCommand(clean)
             }
         }
         s.onError = { code -> if (myGen == gen) onCommandError(code, attempt) }
         s.onRms = { rms -> JarvisState.setRms(rms) }
-        s.start(wakeLanguage(), effectiveOffline())
+        s.listen(
+            wakeLanguage(), effectiveOffline(),
+            completeSilenceMs = RecognizerSession.TUNING_COMMAND_COMPLETE,
+            possiblySilenceMs = RecognizerSession.TUNING_COMMAND_POSSIBLY
+        )
 
         val wd = Runnable {
+            watchdogRunnable = null
             if (myGen == gen && JarvisState.phase.value == Phase.COMMAND_LISTENING) {
                 cancelCallbacks()
-                session?.cancel()
-                session = null
+                releaseCmd()
                 handleCommand("")   // nothing was said → polite "نشنیدم" and back to wake
             }
         }
         watchdogRunnable = wd
-        main.postDelayed(wd, 15000L)
-    }
-
-    private fun retryCommandOrGiveUp(myGen: Int, attempt: Int) {
-        if (myGen != gen) return
-        if (attempt < 2) {
-            schedule(200L) { beginCommand(attempt + 1) }
-        } else {
-            handleCommand("")
-        }
+        main.postDelayed(wd, 9000L)
     }
 
     private fun onCommandError(code: Int, attempt: Int) {
-        session?.cancel()
-        session = null
+        cancelCallbacks()
+        releaseCmd()
         when (code) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_CLIENT -> {
-                // silence: try to catch the command once or twice more before giving up
-                if (attempt < 2) schedule(250L) { beginCommand(attempt + 1) }
+                // silence: try once more to catch the command before giving up
+                if (attempt < 1) schedule(180L) { if (active) beginCommand(attempt + 1) }
                 else handleCommand("")
             }
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> onWakeError(code)
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> schedule(600L) { beginCommand(attempt) }
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> schedule(800L) { if (active) beginCommand(attempt) }
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
                 JarvisState.setNotice("سرویس تشخیص گفتار در دسترس نیست؛ دوباره تلاش می‌کنم.")
-                scheduleRestart(backoff())
+                scheduleNextWake(backoff())
             }
-            else -> schedule(300L) { beginCommand(attempt + 1) }
+            SpeechRecognizer.ERROR_AUDIO -> {
+                consecutiveErrors++
+                scheduleNextWake(backoff())
+            }
+            else -> if (attempt < 1) schedule(300L) { if (active) beginCommand(attempt + 1) } else handleCommand("")
         }
     }
 
@@ -402,19 +519,19 @@ class JarvisService : Service() {
 
     private fun handleCommand(text: String) {
         cancelCallbacks()
-        session?.cancel()
-        session = null
+        wakeSession?.abort()
+        releaseCmd()
         val clean = text.trim()
         if (clean.isEmpty()) {
             record("", "چیزی نشنیدم.", false)
             speakReply("چیزی نشنیدم. یه بار دیگه بگو.", after = { beginWake() })
             return
         }
-        val myGen = gen
         setPhase(Phase.PROCESSING)
         val job = scope.launch {
+            val prefs = JarvisState.prefs
             val plan = try {
-                CommandEngine.parse(clean, JarvisState.prefs.customRules, JarvisState.prefs.webFallback)
+                CommandEngine.parse(clean, prefs.customRules, prefs.webFallback)
             } catch (t: Throwable) { null }
             if (!active) return@launch
             if (plan == null) {
@@ -471,7 +588,7 @@ class JarvisService : Service() {
                 done = true
                 main.removeCallbacks(failsafe)
                 if (speakingToken == token) {
-                    main.postDelayed({ if (speakingToken == token && active) after() else if (!active) Unit }, 280L)
+                    main.postDelayed({ if (speakingToken == token && active) after() }, 280L)
                 }
             }
         }
@@ -494,12 +611,12 @@ class JarvisService : Service() {
     private fun pauseByUser() {
         pausedByUser = true
         cancelCallbacks()
-        session?.cancel()
-        session = null
+        wakeSession?.abort()
+        releaseCmd()
         tts?.stop()
         speakingToken++
+        JarvisState.setPartial("")
         setPhase(Phase.PAUSED)
-        updateNotification(Phase.PAUSED)
     }
 
     private fun resumeFromPause() {
@@ -513,26 +630,31 @@ class JarvisService : Service() {
             beginWake()
         } else {
             setPhase(Phase.PAUSED)
-            updateNotification(Phase.PAUSED)
         }
     }
 
     private fun stopEverything() {
         active = false
         cancelCallbacks()
-        session?.cancel()
-        session = null
+        wakeSession?.release()
+        wakeSession = null
+        releaseCmd()
         tts?.stop()
         speakingToken++
         JarvisState.prefs.wakeEnabled = false
+        JarvisState.setPartial("")
         updateNotification(Phase.PAUSED, final = true)
         stopForegroundCompat()
+        notifiedPhase = null
         stopSelf()
     }
 
     private fun setPhase(p: Phase) {
         JarvisState.setPhase(p)
-        if (foregroundStarted) updateNotification(p)
+        if (foregroundStarted && p != Phase.STOPPED && notifiedPhase != p) {
+            notifiedPhase = p
+            updateNotification(p)
+        }
     }
 
     // ------------------------------------------------------------------ notification
@@ -566,12 +688,13 @@ class JarvisService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val listening = phase == Phase.WAKE_LISTENING || phase == Phase.COMMAND_LISTENING || phase == Phase.PROCESSING || phase == Phase.SPEAKING
+        val listening = phase != Phase.PAUSED && phase != Phase.STOPPED && phase != Phase.IDLE
         val text = when (phase) {
             Phase.WAKE_LISTENING -> "گوش می‌دم؛ بگو «جارویس»"
             Phase.COMMAND_LISTENING -> "بگو چی لازم داری…"
             Phase.PROCESSING -> "دارم انجام می‌دم…"
             Phase.SPEAKING -> "دارم جواب می‌دم…"
+            Phase.MEDIA_WAIT -> "موسیقی در حال پخشه؛ بعد از تموم شدن ادامه می‌دم"
             Phase.PAUSED -> "شنونده متوقفه؛ برای ادامه بزن «شروع»"
             else -> "غیرفعال"
         }

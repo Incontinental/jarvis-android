@@ -45,6 +45,11 @@ object JarvisState {
     val rms: StateFlow<Float> = _rms.asStateFlow()
     fun setRms(v: Float) { _rms.value = v }
 
+    /** Bumped when the activity should jump back to the home tab (e.g. woken up by voice). */
+    private val _homeRequests = MutableStateFlow(0)
+    val homeRequests: StateFlow<Int> = _homeRequests.asStateFlow()
+    fun requestHome() { _homeRequests.value = _homeRequests.value + 1 }
+
     fun pushHistory(item: HistoryItem) {
         _history.value = prefs.addHistory(item)
     }

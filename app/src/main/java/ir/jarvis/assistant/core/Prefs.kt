@@ -37,6 +37,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("web_fallback", true)
         set(v) = sp.edit().putBoolean("web_fallback", v).apply()
 
+    /** Bring the assistant screen to the front when the wake word is heard while another app is open. */
+    var showOnWake: Boolean
+        get() = sp.getBoolean("show_on_wake", true)
+        set(v) = sp.edit().putBoolean("show_on_wake", v).apply()
+
+    /** Pause wake listening while music / other audio is playing so playback is not cut or ducked. */
+    var pauseDuringMedia: Boolean
+        get() = sp.getBoolean("pause_during_media", true)
+        set(v) = sp.edit().putBoolean("pause_during_media", v).apply()
+
     /** Extra wake phrases separated by commas (e.g. «هی جارویس»). */
     var wakeAliases: String
         get() = sp.getString("wake_aliases", "") ?: ""

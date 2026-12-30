@@ -161,14 +161,23 @@ object Commands {
     fun two(n: Int): String = if (n < 10) "۰" + faNum(n) else faNum(n)
 
     // ---------------------------------------------------------------- wake word
-    private val WAKE_TOKENS = setOf("جارویس", "جاروس", "جرویس", "جارویز", "جارویس", "جارویس", "jarvis", "jarviz", "jarves", "jarwis", "javes")
+    private val WAKE_TOKENS = setOf(
+        "جارویس", "جاروس", "جرویس", "جارویز", "جرویز", "جارویس", "چارویس", "چارویز", "چاروس",
+        "jarvis", "jarviz", "jarves", "jarwis", "javes", "jervis", "charvis"
+    )
+
+    /** Spellings the recogniser often splits into two tokens, e.g. «جا رویس». */
+    private val WAKE_PAIRS = setOf(
+        "جا رویس", "جا رویز", "جا روبس", "جار ویس", "جار ویز", "چار ویس", "چار ویز"
+    )
 
     fun isWakeToken(t: String): Boolean {
         if (t in WAKE_TOKENS) return true
-        // tolerate speech recogniser spelling drift: جارو + یس/ویس/وس/ویز and jarvi* / jarvi?
+        // tolerate speech recogniser spelling drift: جار/چار + یس/ویس/وس/ویز and jarvi* / charvi*
         if (t.startsWith("جار") && t.length in 5..7 && (t.endsWith("یس") || t.endsWith("ویز") || t.endsWith("وس") || t.endsWith("ویس") || t.endsWith("یز"))) return true
-        if (t.startsWith("جرو") && t.length in 4..6 && (t.endsWith("یس") || t.endsWith("ویز") || t.endsWith("وس"))) return true
-        if (t.startsWith("jarvi") || t.startsWith("jarve") || t.startsWith("jarwi")) return true
+        if (t.startsWith("جرو") && t.length in 4..6 && (t.endsWith("یس") || t.endsWith("ویز") || t.endsWith("وس") || t.endsWith("یز"))) return true
+        if (t.startsWith("چار") && t.length in 5..7 && (t.endsWith("یس") || t.endsWith("ویز") || t.endsWith("وس") || t.endsWith("ویس") || t.endsWith("یز"))) return true
+        if (t.startsWith("jarvi") || t.startsWith("jarve") || t.startsWith("jarwi") || t.startsWith("charvi") || t.startsWith("jervi")) return true
         return false
     }
 
@@ -185,6 +194,12 @@ object Commands {
         var idx = -1
         for ((i, t) in toks.withIndex()) {
             if (isWakeToken(t)) { idx = i; break }
+        }
+        if (idx < 0 && toks.size >= 2) {
+            // Two-token split spellings such as «جا رویس» (the wake word ends at the second token).
+            for (i in 0 until toks.size - 1) {
+                if ((toks[i] + " " + toks[i + 1]) in WAKE_PAIRS) { idx = i + 1; break }
+            }
         }
         if (idx < 0 && extras.isNotEmpty()) {
             // Match a multi-token custom wake phrase.

@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +113,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisTheme {
                 var screen by remember { mutableIntStateOf(0) }
+                val homeReq by JarvisState.homeRequests.collectAsState()
+                LaunchedEffect(homeReq) { if (homeReq > 0) screen = 0 }
                 val perms = remember(tick) { readPermissions() }
                 val ttsNote = sampleTts?.lastError
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -190,15 +194,32 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
-        if (intent.action == Intent.ACTION_ASSIST) {
-            intent.action = null
-            onToggleWake(true)
+        when (intent.action) {
+            Intent.ACTION_ASSIST -> {
+                intent.action = null
+                onToggleWake(true)
+            }
+            ACTION_SHOW_ON_WAKE -> {
+                // Woken up by voice while another app (or the lock screen) was in front:
+                // bring the assistant to the front, over the keyguard too, and jump to home.
+                intent.action = null
+                try { setShowWhenLocked(true) } catch (t: Throwable) {}
+                try { setTurnScreenOn(true) } catch (t: Throwable) {}
+                JarvisState.requestHome()
+                tick++
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         tick++
+    }
+
+    override fun onStop() {
+        try { setShowWhenLocked(false) } catch (t: Throwable) {}
+        try { setTurnScreenOn(false) } catch (t: Throwable) {}
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -361,5 +382,9 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < 31) return
         if (hasBt()) return
         try { btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) } catch (t: Throwable) {}
+    }
+
+    companion object {
+        const val ACTION_SHOW_ON_WAKE = "ir.jarvis.assistant.action.SHOW_ON_WAKE"
     }
 }

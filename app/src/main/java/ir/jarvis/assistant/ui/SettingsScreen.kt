@@ -20,10 +20,12 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -80,6 +82,8 @@ fun SettingsScreen(
     var tts by remember { mutableStateOf(prefs.ttsEnabled) }
     var offline by remember { mutableStateOf(prefs.offlineOnly) }
     var oneShot by remember { mutableStateOf(prefs.oneShot) }
+    var showOnWake by remember { mutableStateOf(prefs.showOnWake) }
+    var pauseMedia by remember { mutableStateOf(prefs.pauseDuringMedia) }
     var webFallback by remember { mutableStateOf(prefs.webFallback) }
     var autoStart by remember { mutableStateOf(prefs.autoStart) }
     var useRoot by remember { mutableStateOf(prefs.useRoot) }
@@ -116,6 +120,14 @@ fun SettingsScreen(
                 Divider()
                 ToggleRow(Icons.Filled.Bolt, "اجرای دستور توی همون جمله", "مثلاً «جارویس چراغ قوه رو روشن کن» یک‌ضرب اجرا می‌شه.", oneShot) {
                     oneShot = it; prefs.oneShot = it
+                }
+                Divider()
+                ToggleRow(Icons.Filled.Visibility, "نمایش صفحه وقتی صدا می‌زنم", "با گفتن «جارویس» از هر برنامه‌ای که باشی، صفحه جارویس روی گوشی ظاهر می‌شه. (نیاز به اجازه «نمایش روی برنامه‌های دیگه»)", showOnWake) {
+                    showOnWake = it; prefs.showOnWake = it
+                }
+                Divider()
+                ToggleRow(Icons.Filled.MusicNote, "مکث شنونده هنگام پخش موسیقی", "وقتی آهنگ یا ویدیو پخش می‌شه شنونده کنار می‌ره تا صدا قطع و وصل نشه؛ تموم شد خودش برمی‌گرده.", pauseMedia) {
+                    pauseMedia = it; prefs.pauseDuringMedia = it
                 }
                 Divider()
                 ToggleRow(Icons.Filled.Language, "فقط آفلاین", "بدون اینترنت و با مدل آفلاین گوشی؛ اگر فارسی آفلاین نصب نباشه خودکار آنلاین می‌شه.", offline) {
@@ -164,7 +176,7 @@ fun SettingsScreen(
                 Divider()
                 AccessRow(Icons.Filled.Check, "مدیریت دستگاه", "قفل کردن گوشی حتی بدون دسترس‌پذیری", perms.deviceAdmin, "فعال کن", onRequestAdmin)
                 Divider()
-                AccessRow(Icons.Filled.AutoAwesome, "نمایش روی برنامه‌های دیگه", "تا برنامه‌ها از پس‌زمینه سریع‌تر باز بشن", perms.overlay, "اجازه بده", onOpenOverlay)
+                AccessRow(Icons.Filled.AutoAwesome, "نمایش روی برنامه‌های دیگه", "تا با گفتن «جارویس» صفحه برنامه روی گوشی ظاهر بشه و برنامه‌ها از پس‌زمینه سریع‌تر باز بشن", perms.overlay, "اجازه بده", onOpenOverlay)
                 Divider()
                 AccessRow(Icons.Filled.Bolt, "معاف از بهینه‌سازی باتری", "تا شنونده در پس‌زمینه متوقف نشه", perms.battery, "تنظیم کن", onRequestBattery)
                 Divider()
@@ -222,7 +234,7 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(14.dp))
         Text(
-            "JARVIS for Android • نسخه ۱.۰.۰\nدستیار صوتی روی گوشی؛ بدون سرور و بدون ارسال صدا به جایی جز سرویس تشخیص گفتار خود گوشی.",
+            "JARVIS for Android • نسخه ۱.۱.۰\nدستیار صوتی روی گوشی؛ بدون سرور و بدون ارسال صدا به جایی جز سرویس تشخیص گفتار خود گوشی.",
             style = MaterialTheme.typography.labelSmall, color = TextFaint, modifier = Modifier.fillMaxWidth()
         )
     }
