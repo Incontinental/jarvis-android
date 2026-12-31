@@ -1,6 +1,10 @@
 param(
   [Parameter(Mandatory=$true)][ValidateSet('pin','close-orb','restore-main','frame-main')][string]$Action,
-  [int]$WaitMs = 6000
+  [int]$WaitMs = 6000,
+  [int]$W = 360,
+  [int]$H = 450,
+  [int]$InsetY = 39,
+  [int]$InsetX = 16
 )
 # JARVIS PC - small Win32 helper for the top-center "JARVIS Orb" panel (ASCII only, PowerShell 5.1+).
 $ErrorActionPreference = 'SilentlyContinue'
@@ -52,18 +56,31 @@ public static class JvWin {
     return found;
   }
 
-  public static string Pin(int w, int hh) {
+  // Frameless orb: w/hh is the wanted page viewport; insetX/insetY is the browser frame overhead
+  // (window outer size minus page inner size). The window is moved up by insetY, so Chrome's title
+  // bar and its close/maximize/minimize buttons sit above the top edge of the screen and only the
+  // page is visible, hanging flush from the top, centred horizontally. The window stays topmost.
+  public static string Pin(int w, int hh, int insetY, int insetX) {
     IntPtr h = FindOrb();
     if (h == IntPtr.Zero) return "none";
-    if (w < 200) w = 340;
-    if (hh < 200) hh = 410;
+    if (w < 220) w = 220;
+    if (w > 900) w = 900;
+    if (hh < 220) hh = 220;
+    if (hh > 1000) hh = 1000;
+    if (insetY < 0) insetY = 0;
+    if (insetY > 160) insetY = 160;
+    if (insetX < 0) insetX = 0;
+    if (insetX > 80) insetX = 80;
     int sw = GetSystemMetrics(0);
     if (sw <= 0) sw = 1920;
-    int x = (sw - w) / 2; if (x < 0) x = 0;
+    int outW = w + insetX, outH = hh + insetY;
+    int x = (sw - w) / 2 - insetX / 2;
+    if (x < 0) x = 0;
+    int y = -insetY;
     // Chrome ignores --window-size when it reuses an already running window, so the size is enforced here.
     // HWND_TOPMOST (-1); SWP_NOACTIVATE (0x10) | SWP_SHOWWINDOW (0x40)
-    SetWindowPos(h, new IntPtr(-1), x, 10, w, hh, 0x10 | 0x40);
-    return "pinned " + x + "," + w + "x" + hh;
+    SetWindowPos(h, new IntPtr(-1), x, y, outW, outH, 0x10 | 0x40);
+    return "pinned " + x + "," + y + " " + outW + "x" + outH + " page=" + w + "x" + hh + " inset=" + insetX + "x" + insetY;
   }
 
   public static int CloseOrb() {
@@ -109,14 +126,14 @@ switch ($Action) {
   'pin' {
     $deadline = (Get-Date).AddMilliseconds($WaitMs)
     while ($true) {
-      $r = [JvWin]::Pin(340, 410)
+      $r = [JvWin]::Pin($W, $H, $InsetY, $InsetX)
       if ($r -ne 'none') { Write-Output $r; break }
       if ((Get-Date) -gt $deadline) { Write-Output 'none'; break }
       Start-Sleep -Milliseconds 150
     }
     # Chrome may place the window a moment after it appears: pin once more shortly after.
     Start-Sleep -Milliseconds 600
-    [JvWin]::Pin(340, 410)
+    [JvWin]::Pin($W, $H, $InsetY, $InsetX)
   }
   'close-orb' { Write-Output ('closed ' + [JvWin]::CloseOrb()) }
   'restore-main' { Write-Output ([JvWin]::RestoreMain()) }

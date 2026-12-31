@@ -15,7 +15,7 @@ const live = require('./lib/live');
 const agent = require('./lib/agent');
 const proxyLib = require('./lib/proxy');
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const PORT = parseInt(process.env.JARVIS_PORT || '8765', 10);
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -359,9 +359,18 @@ function handleUpgrade(req, socket, head) {
 // When the main window is minimized or closed, a small always-on-top «JARVIS Orb» panel opens at the
 // top-center of the screen. It runs in a small Chrome/Edge app window served by this server and talks
 // to the main page through BroadcastChannel (mirror mode) or runs its own Live bridge (voice mode).
-var ORB_W = 340, ORB_H = 410;
+var ORB_W = 360, ORB_H = 450;
 var WIN_PS1 = path.join(__dirname, 'tools', 'win.ps1');
-var overlay = { orb: null, orbId: null, mainVisible: true, timer: null, child: null };
+var overlay = { orb: null, orbId: null, mainVisible: true, timer: null, child: null, metrics: { oi: 39, ow: 16 } };
+
+// The orb should look like a frameless panel hanging from the top edge of the screen, with no title bar
+// and no close/maximize/minimize buttons. Chrome draws its own window buttons inside the app window,
+// so the helper moves the window up by the browser frame overhead (the difference between the page's
+// outer and inner size, measured by the orb page and reported to /api/overlay/metrics). The title bar
+// then sits just above the top of the screen and only the page viewport is visible, flush with the top.
+function orbPinArgs() {
+  return ['-W', String(ORB_W), '-H', String(ORB_H), '-InsetY', String(overlay.metrics.oi), '-InsetX', String(overlay.metrics.ow)];
+}
 
 function findBrowserExe() {
   var pf = process.env.ProgramFiles || 'C:\\Program Files';
@@ -443,14 +452,15 @@ async function spawnOrb(mode) {
   overlay.orb = mode;
   overlay.orbId = id;
   overlay.child = spawnBrowser(exe, args);
-  runWinHelper('pin', 14000, ['-WaitMs', '5000']).then(async function (r) {
+  var pinArgs = ['-WaitMs', '5000'].concat(orbPinArgs());
+  runWinHelper('pin', 14000, pinArgs).then(async function (r) {
     // A Chrome that is still shutting down after its last window closed can swallow the first launch,
     // so when no panel was found, launch once more (only if this orb is still the one we want).
     if (r.ok && /^pinned/.test(r.out)) return;
     await wait(500);
     if (overlay.orbId !== id || overlay.mainVisible) return;
     overlay.child = spawnBrowser(exe, args);
-    runWinHelper('pin', 14000, ['-WaitMs', '5000']);
+    runWinHelper('pin', 14000, pinArgs);
   });
   return true;
 }
@@ -577,6 +587,26 @@ var server = http.createServer(async function (req, res) {
     if (pathname === '/api/overlay/restore' && method === 'POST') {
       var orest = await overlayRestore();
       sendJson(res, 200, orest);
+      return;
+    }
+
+    if (pathname === '/api/overlay/metrics' && method === 'POST') {
+      // the orb page reports how much taller/wider the browser window is than the page itself
+      // (outer - inner). The orb is re-pinned once if that differs from the current assumption, so the
+      // native title bar is hidden above the screen edge on any DPI/title-bar size.
+      var mraw = await readBody(req, 1024);
+      var mdata = null;
+      try { mdata = JSON.parse(mraw || '{}'); } catch (e) { mdata = null; }
+      var moi = Math.round(Number(mdata && mdata.oi)), mow = Math.round(Number(mdata && mdata.ow));
+      if (!mdata || !isFinite(moi) || !isFinite(mow) || moi < 0 || mow < 0) { sendJson(res, 400, { ok: false, error: 'bad-metrics' }); return; }
+      moi = Math.min(160, moi); mow = Math.min(80, mow);
+      var mchanged = (moi !== overlay.metrics.oi || mow !== overlay.metrics.ow);
+      overlay.metrics.oi = moi; overlay.metrics.ow = mow;
+      winLog('metrics', 'oi=' + moi + ' ow=' + mow + ' changed=' + mchanged + ' orb=' + (overlay.orb || '-'));
+      if (mchanged && overlay.orb && !overlay.mainVisible && process.platform === 'win32') {
+        runWinHelper('pin', 10000, ['-WaitMs', '1200'].concat(orbPinArgs()));
+      }
+      sendJson(res, 200, { ok: true, oi: overlay.metrics.oi, ow: overlay.metrics.ow });
       return;
     }
 
